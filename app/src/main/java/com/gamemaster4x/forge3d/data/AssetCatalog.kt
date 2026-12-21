@@ -21,7 +21,8 @@ object AssetCatalog {
     // Featured right at the top of "+ Add" Library for instant 1-tap Camera & Light placement
     val sceneEssentials: List<ForgeAssetItem> = listOf(
         ForgeAssetItem(20, "Camera", AssetCategory.SCENE, ForgeIconType.SCENE_CAMERA, "3D Viewpoint"),
-        ForgeAssetItem(21, "Light", AssetCategory.SCENE, ForgeIconType.SCENE_LIGHT, "Point / Sun / Spot")
+        ForgeAssetItem(21, "Light", AssetCategory.SCENE, ForgeIconType.SCENE_LIGHT, "Point / Sun / Spot"),
+        ForgeAssetItem(22, "Graph Sheet", AssetCategory.SCENE, ForgeIconType.GRAPH_SHEET, "2D Trace Grid")
     )
 
     val allAssets: List<ForgeAssetItem> = listOf(

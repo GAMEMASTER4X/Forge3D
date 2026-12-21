@@ -85,8 +85,11 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             try {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
                 val rawBmp = contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, opts)
                 }
                 if (rawBmp == null) {
                     Toast.makeText(this, "Could not decode selected image.", Toast.LENGTH_SHORT).show()

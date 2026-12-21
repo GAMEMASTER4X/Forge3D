@@ -43,6 +43,13 @@ struct Mat3 {
         std::memset(m, 0, sizeof(m));
         m[0] = m[4] = m[8] = 1.0f;
     }
+    Vec3 transformDir(const Vec3& v) const {
+        return {
+            m[0] * v.x + m[3] * v.y + m[6] * v.z,
+            m[1] * v.x + m[4] * v.y + m[7] * v.z,
+            m[2] * v.x + m[5] * v.y + m[8] * v.z
+        };
+    }
 };
 
 struct Mat4 {
@@ -147,6 +154,43 @@ struct Mat4 {
         float w = m[3]*p.x + m[7]*p.y + m[11]*p.z + m[15];
         if (std::abs(w) > 1e-6f) { x /= w; y /= w; z /= w; }
         return {x, y, z};
+    }
+
+    // Exact 4x4 matrix inverse (Gauss-Jordan with partial pivoting, safe fallback to identity)
+    Mat4 inverse() const {
+        double a[4][8];
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                a[r][c] = static_cast<double>(m[c * 4 + r]);
+                a[r][c + 4] = (r == c) ? 1.0 : 0.0;
+            }
+        }
+        for (int i = 0; i < 4; ++i) {
+            int pivot = i;
+            double maxV = std::abs(a[i][i]);
+            for (int r = i + 1; r < 4; ++r) {
+                if (std::abs(a[r][i]) > maxV) { maxV = std::abs(a[r][i]); pivot = r; }
+            }
+            if (maxV < 1e-10) return identity();
+            if (pivot != i) {
+                for (int c = 0; c < 8; ++c) std::swap(a[i][c], a[pivot][c]);
+            }
+            double diag = a[i][i];
+            for (int c = 0; c < 8; ++c) a[i][c] /= diag;
+            for (int r = 0; r < 4; ++r) {
+                if (r == i) continue;
+                double factor = a[r][i];
+                for (int c = 0; c < 8; ++c) a[r][c] -= factor * a[i][c];
+            }
+        }
+        Mat4 inv;
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                float v = static_cast<float>(a[r][c + 4]);
+                inv.m[c * 4 + r] = std::isfinite(v) ? v : (r == c ? 1.0f : 0.0f);
+            }
+        }
+        return inv;
     }
 
     // Standard Blender Z-Up Euler XYZ model matrix: T * Rz * Ry * Rx * S

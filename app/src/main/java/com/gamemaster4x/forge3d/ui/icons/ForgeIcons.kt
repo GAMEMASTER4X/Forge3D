@@ -37,7 +37,9 @@ enum class ForgeIconType {
     IMAGE_REF, RENDER_IMAGE, FOCUS_TARGET, WIREFRAME_OVERLAY,
     // Asset Library Lucide Icons
     ASSET_CAR, ASSET_TREE, ASSET_HOUSE, ASSET_ROCKET, ASSET_CHAIR, ASSET_HUMAN,
-    ASSET_CIRCLE, ASSET_TRIANGLE, ASSET_STAR, ASSET_HEXAGON, ASSET_CYLINDER, ASSET_CONE, ASSET_PYRAMID
+    ASSET_CIRCLE, ASSET_TRIANGLE, ASSET_STAR, ASSET_HEXAGON, ASSET_CYLINDER, ASSET_CONE, ASSET_PYRAMID,
+    // Phase 1.12 Verified Lucide & Custom CAD Icons
+    JOIN_COMBINE, SLICE_SCISSORS, TRACE_PEN, GRAPH_SHEET, SHAPE_MOLD
 }
 
 private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
@@ -88,6 +90,9 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.ASSET_CYLINDER -> Lucide.Cylinder
     ForgeIconType.ASSET_CONE -> Lucide.Cone
     ForgeIconType.ASSET_PYRAMID -> Lucide.Pyramid
+    ForgeIconType.JOIN_COMBINE -> Lucide.Combine
+    ForgeIconType.SLICE_SCISSORS -> Lucide.Scissors
+    ForgeIconType.TRACE_PEN -> Lucide.PenTool
     else -> null
 }
 
@@ -335,6 +340,26 @@ fun ForgeIcon(
                 drawLine(tint, Offset(w * 0.62f, h * 0.15f), Offset(w * 0.62f, h * 0.85f), s * 0.72f)
                 drawLine(tint, Offset(w * 0.15f, h * 0.38f), Offset(w * 0.85f, h * 0.38f), s * 0.72f)
                 drawLine(tint, Offset(w * 0.15f, h * 0.62f), Offset(w * 0.85f, h * 0.62f), s * 0.72f)
+            }
+            ForgeIconType.GRAPH_SHEET -> {
+                drawRoundRect(tint.copy(alpha = 0.14f), Offset(w * 0.12f, h * 0.12f), Size(w * 0.76f, h * 0.76f), CornerRadius(w * 0.08f))
+                drawRoundRect(tint, Offset(w * 0.12f, h * 0.12f), Size(w * 0.76f, h * 0.76f), CornerRadius(w * 0.08f), style = thinStroke)
+                for (f in listOf(0.31f, 0.50f, 0.69f)) {
+                    val alpha = if (f == 0.50f) 0.95f else 0.45f
+                    drawLine(tint.copy(alpha = alpha), Offset(w * f, h * 0.12f), Offset(w * f, h * 0.88f), s * 0.65f)
+                    drawLine(tint.copy(alpha = alpha), Offset(w * 0.12f, h * f), Offset(w * 0.88f, h * f), s * 0.65f)
+                }
+            }
+            ForgeIconType.SHAPE_MOLD -> {
+                val p = Path().apply {
+                    moveTo(w * 0.24f, h * 0.82f)
+                    cubicTo(w * 0.18f, h * 0.48f, w * 0.34f, h * 0.22f, w * 0.50f, h * 0.18f)
+                    cubicTo(w * 0.66f, h * 0.22f, w * 0.82f, h * 0.48f, w * 0.76f, h * 0.82f)
+                    close()
+                }
+                drawPath(p, tint.copy(alpha = 0.16f))
+                drawPath(p, tint, style = stroke)
+                drawLine(tint.copy(alpha = 0.65f), Offset(w * 0.28f, h * 0.52f), Offset(w * 0.72f, h * 0.52f), s * 0.72f, StrokeCap.Round)
             }
             else -> {}
         }

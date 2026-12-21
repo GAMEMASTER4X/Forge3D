@@ -66,6 +66,18 @@ public:
     void applyLoopCut();
     void applySmoothMesh(float factor);
     void applyMergeWeld(float threshold);
+    bool deleteSelectedFace();
+    bool applyTriangulate();
+    bool applySlabSlice(int axis, int slabs, bool splitParts);
+    bool applyShapeMold(int moldType, float amount);
+    bool joinObjects(const std::vector<int>& ids);
+
+    // Phase 1.12: 2D Graph Sheet Trace-to-3D Controls
+    void setTraceDrawMode(bool enabled);
+    void undoTracePoint();
+    void clearTracePoints();
+    bool closeTraceShape();
+    int convertTraceTo3D(float depth, float roundness, int smoothSteps);
 
     // Parametric Object Modifiers (Distinct from Edit Mode)
     bool applyMirrorModifier(int axis);
@@ -116,6 +128,7 @@ private:
     bool wireframeOverlay_ = false;
     int backdropPreset_ = 0;
     bool cleanRenderMode_ = false;
+    bool traceDrawMode_ = false;
 
     int activeAxis_ = -1;
     bool undoPushedForDrag_ = false;
@@ -162,6 +175,8 @@ private:
     void drawGridAndAxes(const Mat4& vp);
     void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected);
     void drawImagePlane(const SceneObject& obj, const Mat4& vp, bool isSelected);
+    void drawGraphSheet(const SceneObject& obj, const Mat4& vp, bool isSelected);
+    void screenRayWorld(float normX, float normY, Vec3& outOrigin, Vec3& outDir) const;
     void drawCameraWireframe(const SceneObject& obj, const Mat4& vp, bool isSelected);
     void drawLightWireframe(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
     void drawGizmo(const Vec3& origin, const Mat4& vp);

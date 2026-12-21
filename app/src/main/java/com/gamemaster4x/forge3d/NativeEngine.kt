@@ -5,7 +5,7 @@ import org.json.JSONObject
 data class SceneObjectInfo(
     val id: Int,
     val name: String,
-    val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane
+    val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane, 4=GraphSheet
     val visible: Boolean,
     val px: Float, val py: Float, val pz: Float,
     val rx: Float, val ry: Float, val rz: Float,
@@ -19,7 +19,10 @@ data class SceneObjectInfo(
     val lightType: Int = 0,
     val lightIntensity: Float = 1.4f,
     val cameraFov: Float = 48.0f,
-    val tris: Int
+    val tris: Int,
+    val selectedFace: Int = -1,
+    val tracePoints: Int = 0,
+    val traceClosed: Boolean = false
 )
 
 data class SceneSnapshot(
@@ -34,6 +37,7 @@ data class SceneSnapshot(
     val snapEnabled: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val traceDrawMode: Boolean = false,
     val objects: List<SceneObjectInfo> = emptyList()
 ) {
     val selectedObject: SceneObjectInfo? get() = objects.firstOrNull { it.id == selectedId }
@@ -98,6 +102,18 @@ object NativeEngine {
     external fun applyLoopCut()
     external fun applySmoothMesh(factor: Float)
     external fun applyMergeWeld(threshold: Float)
+    external fun deleteSelectedFace(): Boolean
+    external fun applyTriangulate(): Boolean
+    external fun applySlabSlice(axis: Int, slabs: Int, splitParts: Boolean): Boolean
+    external fun applyShapeMold(moldType: Int, amount: Float): Boolean
+    external fun joinObjects(ids: IntArray): Boolean
+
+    // Phase 1.12: 2D Graph Sheet Trace-to-3D Controls
+    external fun setTraceDrawMode(enabled: Boolean)
+    external fun undoTracePoint()
+    external fun clearTracePoints()
+    external fun closeTraceShape(): Boolean
+    external fun convertTraceTo3D(depth: Float, roundness: Float, smoothSteps: Int): Int
 
     // Parametric Object Modifiers (Distinct from Edit Mode)
     external fun applyMirrorModifier(axis: Int): Boolean
@@ -154,7 +170,10 @@ object NativeEngine {
                             lightType = o.optInt("ltype", 0),
                             lightIntensity = o.optDouble("lint", 1.4).toFloat(),
                             cameraFov = o.optDouble("fov", 48.0).toFloat(),
-                            tris = o.getInt("tris")
+                            tris = o.getInt("tris"),
+                            selectedFace = o.optInt("selFace", -1),
+                            tracePoints = o.optInt("tPts", 0),
+                            traceClosed = o.optBoolean("tClosed", false)
                         )
                     )
                 }
@@ -171,6 +190,7 @@ object NativeEngine {
                 snapEnabled = root.optBoolean("snapEnabled", false),
                 canUndo = root.getBoolean("canUndo"),
                 canRedo = root.getBoolean("canRedo"),
+                traceDrawMode = root.optBoolean("traceDrawMode", false),
                 objects = list
             )
         } catch (_: Throwable) {

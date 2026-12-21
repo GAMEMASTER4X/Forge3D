@@ -35,14 +35,15 @@ enum class PrimitiveType {
     Rocket = 17,
     Chair = 18,
     LowPolyHuman = 19, // Phase 1.10: Articulated Humanoid Robot with 5-finger hands!
-    // Scene Essentials (20-21)
+    // Scene Essentials (20-22)
     CameraObj = 20,
-    LightObj = 21
+    LightObj = 21,
+    GraphSheet = 22    // Phase 1.12: Placeable/Scalable 2D Math Graph Sheet for Trace-to-3D
 };
 
 struct SceneObject {
     int id = 0;
-    int objectType = 0; // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane
+    int objectType = 0; // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane, 4=GraphSheet
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
@@ -51,7 +52,7 @@ struct SceneObject {
     Vec3 scale{1.0f, 1.0f, 1.0f};
     Vec3 color{0.72f, 0.74f, 0.78f};
     bool visible = true;
-    int selectedFace = 0;
+    int selectedFace = -1; // Phase 1.12: -1 = auto Top-Cap fallback, >=0 = tapped triangle/coplanar face
 
     // PBR Material, Multi-Light & Camera Properties
     float roughness = 0.45f;     // 0.05..1.0
@@ -69,6 +70,10 @@ struct SceneObject {
     float planeHalfW = 1.0f;
     float planeHalfH = 1.0f;
     std::vector<uint8_t> textureRgba;
+
+    // Phase 1.12: 2D Graph Sheet Trace Polyline Data (local XY space on GraphSheet)
+    std::vector<Vec3> tracePoints;
+    bool traceClosed = false;
 
     Mat4 getModelMatrix() const {
         return Mat4::modelMatrix(position, rotation, scale);
@@ -89,14 +94,25 @@ SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH
 void recomputeFlatNormals(SceneObject& obj);
 void recomputeSmoothNormals(SceneObject& obj);
 
+// Phase 1.12: Selected Face Helper (coplanar region around obj.selectedFace, or Top-Cap fallback)
+std::vector<size_t> collectSelectedFaceTriangles(const SceneObject& obj);
+
 // Edit Mode Mesh Tools (Distinct from Modifiers, with anti-lag safety caps)
 void extrudeTopFace(SceneObject& obj, float distance);
 void insetTopFace(SceneObject& obj, float factor);
+bool deleteSelectedFace(SceneObject& obj);
 bool subdivideMesh(SceneObject& obj, int maxTris = 12000);
+bool triangulateMesh(SceneObject& obj, int maxTris = 12000);
 void bevelMesh(SceneObject& obj, float amount);
 void loopCutMesh(SceneObject& obj);
 void smoothMesh(SceneObject& obj, float factor);
 void mergeWeldMesh(SceneObject& obj, float threshold);
+
+// Phase 1.12: Join, Slab Slice/Split, Shape Mold & Graph Trace 2D-to-3D
+bool joinMeshes(const std::vector<const SceneObject*>& sources, int newId, const std::string& name, SceneObject& outObj, int maxTris = 12000);
+bool slabSliceMesh(SceneObject& obj, int axis, int slabCount, bool splitParts, std::vector<SceneObject>& outSplitParts, int& nextId, int maxTris = 12000);
+bool applyShapeMold(SceneObject& obj, int moldType, float amount); // 0=Taper, 1=Bend, 2=Twist, 3=Round
+bool buildMeshFromTrace2D(const SceneObject& graphSheet, int newId, const std::string& name, float depth, float roundness, int smoothSteps, SceneObject& outObj);
 
 // Parametric Object Modifiers (Distinct from Edit Mode!)
 bool applyMirrorModifier(SceneObject& obj, int axis); // 0=X, 1=Y, 2=Z

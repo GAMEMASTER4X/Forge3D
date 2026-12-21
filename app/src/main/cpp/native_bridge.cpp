@@ -154,4 +154,43 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyDecimateM
     gEngine->applyDecimateModifier();
 }
 
+
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_deleteSelectedFace(JNIEnv*, jobject) {
+    return engine().deleteSelectedFace() ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyTriangulate(JNIEnv*, jobject) {
+    return engine().applyTriangulate() ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySlabSlice(JNIEnv*, jobject, jint axis, jint slabs, jboolean splitParts) {
+    return engine().applySlabSlice(axis, slabs, splitParts == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyShapeMold(JNIEnv*, jobject, jint moldType, jfloat amount) {
+    return engine().applyShapeMold(moldType, amount) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_joinObjects(JNIEnv* env, jobject, jintArray idsArr) {
+    if (!idsArr) return JNI_FALSE;
+    jsize len = env->GetArrayLength(idsArr);
+    if (len < 2) return JNI_FALSE;
+    std::vector<int> ids(static_cast<size_t>(len));
+    jint* elems = env->GetIntArrayElements(idsArr, nullptr);
+    for (jsize i = 0; i < len; ++i) ids[static_cast<size_t>(i)] = static_cast<int>(elems[i]);
+    env->ReleaseIntArrayElements(idsArr, elems, JNI_ABORT);
+    return engine().joinObjects(ids) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setTraceDrawMode(JNIEnv*, jobject, jboolean enabled) {
+    engine().setTraceDrawMode(enabled == JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_undoTracePoint(JNIEnv*, jobject) {
+    engine().undoTracePoint();
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_clearTracePoints(JNIEnv*, jobject) {
+    engine().clearTracePoints();
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_closeTraceShape(JNIEnv*, jobject) {
+    return engine().closeTraceShape() ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_convertTraceTo3D(JNIEnv*, jobject, jfloat depth, jfloat roundness, jint smoothSteps) {
+    return engine().convertTraceTo3D(depth, roundness, smoothSteps);
+}
+
 } // extern "C"

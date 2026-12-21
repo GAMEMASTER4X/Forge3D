@@ -2,6 +2,9 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
+#include <array>
+#include <map>
+#include <tuple>
 #include <unordered_map>
 #include <cstring>
 #include <algorithm>
@@ -491,6 +494,19 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
             addBox(obj.vertices, obj.indices, {0, 0, 0}, {0.16f, 0.16f, 0.16f});
             break;
         }
+        case PrimitiveType::GraphSheet: {
+            obj.objectType = 4;
+            obj.position = {0.0f, 0.0f, 0.02f};
+            obj.rotation = {0.0f, 0.0f, 0.0f};
+            obj.scale = {1.0f, 1.0f, 1.0f};
+            obj.color = {0.22f, 0.68f, 0.96f};
+            obj.planeHalfW = 1.25f;
+            obj.planeHalfH = 1.25f;
+            obj.alpha = 0.25f;
+            obj.tracePoints.clear();
+            obj.traceClosed = false;
+            break;
+        }
     }
     return obj;
 }
@@ -508,117 +524,582 @@ void recomputeFlatNormals(SceneObject& obj) {
     }
 }
 
-void extrudeTopFace(SceneObject& obj, float distance) {
-    if (obj.indices.size() < 6 || std::abs(distance) < 1e-4f) return;
-    uint32_t i0 = obj.indices[0], i1 = obj.indices[1], i2 = obj.indices[2], i3 = obj.indices[5];
-    if (i0 >= obj.vertices.size() || i1 >= obj.vertices.size() ||
-        i2 >= obj.vertices.size() || i3 >= obj.vertices.size()) return;
-
-    Vec3 a{obj.vertices[i0].x, obj.vertices[i0].y, obj.vertices[i0].z};
-    Vec3 b{obj.vertices[i1].x, obj.vertices[i1].y, obj.vertices[i1].z};
-    Vec3 c{obj.vertices[i2].x, obj.vertices[i2].y, obj.vertices[i2].z};
-    Vec3 d{obj.vertices[i3].x, obj.vertices[i3].y, obj.vertices[i3].z};
-    Vec3 n = cross(b - a, c - a).normalized();
-    Vec3 delta = n * distance;
-
-    Vec3 a2 = a + delta, b2 = b + delta, c2 = c + delta, d2 = d + delta;
-    obj.vertices[i0] = {a2.x, a2.y, a2.z, n.x, n.y, n.z};
-    obj.vertices[i1] = {b2.x, b2.y, b2.z, n.x, n.y, n.z};
-    obj.vertices[i2] = {c2.x, c2.y, c2.z, n.x, n.y, n.z};
-    obj.vertices[i3] = {d2.x, d2.y, d2.z, n.x, n.y, n.z};
-
-    addQuad(obj.vertices, obj.indices, a, b, b2, a2);
-    addQuad(obj.vertices, obj.indices, b, c, c2, b2);
-    addQuad(obj.vertices, obj.indices, c, d, d2, c2);
-    addQuad(obj.vertices, obj.indices, d, a, a2, d2);
-}
-
-void insetTopFace(SceneObject& obj, float factor) {
-    if (obj.indices.size() < 6) return;
-    factor = std::clamp(factor, 0.05f, 0.85f);
-    uint32_t i0 = obj.indices[0], i1 = obj.indices[1], i2 = obj.indices[2], i3 = obj.indices[5];
-    if (i0 >= obj.vertices.size() || i1 >= obj.vertices.size() ||
-        i2 >= obj.vertices.size() || i3 >= obj.vertices.size()) return;
-
-    Vec3 a{obj.vertices[i0].x, obj.vertices[i0].y, obj.vertices[i0].z};
-    Vec3 b{obj.vertices[i1].x, obj.vertices[i1].y, obj.vertices[i1].z};
-    Vec3 c{obj.vertices[i2].x, obj.vertices[i2].y, obj.vertices[i2].z};
-    Vec3 d{obj.vertices[i3].x, obj.vertices[i3].y, obj.vertices[i3].z};
-    Vec3 center = (a + b + c + d) * 0.25f;
-    Vec3 n = cross(b - a, c - a).normalized();
-
-    auto lerpPt = [&](Vec3 p) { return p + (center - p) * factor; };
-    Vec3 a2 = lerpPt(a), b2 = lerpPt(b), c2 = lerpPt(c), d2 = lerpPt(d);
-
-    obj.vertices[i0] = {a2.x, a2.y, a2.z, n.x, n.y, n.z};
-    obj.vertices[i1] = {b2.x, b2.y, b2.z, n.x, n.y, n.z};
-    obj.vertices[i2] = {c2.x, c2.y, c2.z, n.x, n.y, n.z};
-    obj.vertices[i3] = {d2.x, d2.y, d2.z, n.x, n.y, n.z};
-
-    addQuad(obj.vertices, obj.indices, a, b, b2, a2);
-    addQuad(obj.vertices, obj.indices, b, c, c2, b2);
-    addQuad(obj.vertices, obj.indices, c, d, d2, c2);
-    addQuad(obj.vertices, obj.indices, d, a, a2, d2);
-}
-
-SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH, const std::vector<uint8_t>& rgba) {
-    SceneObject obj;
-    obj.id = id;
-    obj.objectType = 3; // 3D Ground Reference Image Plane
-    obj.name = name;
-    obj.position = {0.0f, 0.0f, 0.015f}; // Lies cleanly on 3D XY Ground Grid
-    obj.rotation = {0.0f, 0.0f, 0.0f};
-    obj.scale = {1.0f, 1.0f, 1.0f};
-    obj.color = {1.0f, 1.0f, 1.0f};
-    obj.alpha = 0.96f;
-    obj.textureWidth = imgW;
-    obj.textureHeight = imgH;
-    obj.textureRgba = rgba;
-
-    float aspect = (imgH > 0) ? (static_cast<float>(imgW) / static_cast<float>(imgH)) : 1.0f;
-    aspect = std::clamp(aspect, 0.35f, 3.0f);
-    float halfH = 1.15f;
-    float halfW = halfH * aspect;
-    obj.planeHalfW = halfW;
-    obj.planeHalfH = halfH;
-
-    // Double-sided thin 0.01m slab in XY plane so rotation upright (Rx=90) is visible from both front & back!
-    addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.0f}, {halfW, halfH, 0.005f});
-    recomputeFlatNormals(obj);
-    return obj;
-}
-
 void recomputeSmoothNormals(SceneObject& obj) {
-    struct KeyHash {
-        size_t operator()(const std::tuple<int,int,int>& k) const noexcept {
-            size_t h1 = std::hash<int>{}(std::get<0>(k));
-            size_t h2 = std::hash<int>{}(std::get<1>(k));
-            size_t h3 = std::hash<int>{}(std::get<2>(k));
-            return h1 ^ (h2 << 1) ^ (h3 << 2);
-        }
+    if (obj.vertices.empty() || obj.indices.size() < 3) return;
+    std::map<std::tuple<int, int, int>, Vec3> accum;
+    auto qkey = [](float x, float y, float z) -> std::tuple<int, int, int> {
+        return {static_cast<int>(std::round(x * 1000.0f)),
+                static_cast<int>(std::round(y * 1000.0f)),
+                static_cast<int>(std::round(z * 1000.0f))};
     };
-    auto quant = [](float v) { return static_cast<int>(std::round(v * 2000.0f)); };
-    std::unordered_map<std::tuple<int,int,int>, Vec3, KeyHash> accum;
-    accum.reserve(obj.vertices.size());
-
     for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
         const auto& va = obj.vertices[obj.indices[i]];
         const auto& vb = obj.vertices[obj.indices[i + 1]];
         const auto& vc = obj.vertices[obj.indices[i + 2]];
         Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
         Vec3 fn = cross(b - a, c - a);
-        for (const auto& p : {a, b, c}) {
-            auto key = std::make_tuple(quant(p.x), quant(p.y), quant(p.z));
-            accum[key] = accum[key] + fn;
-        }
+        if (fn.length() < 1e-7f) continue;
+        fn = fn.normalized();
+        accum[qkey(va.x, va.y, va.z)] += fn;
+        accum[qkey(vb.x, vb.y, vb.z)] += fn;
+        accum[qkey(vc.x, vc.y, vc.z)] += fn;
     }
     for (auto& v : obj.vertices) {
-        auto key = std::make_tuple(quant(v.x), quant(v.y), quant(v.z));
-        Vec3 n = accum[key].normalized();
-        if (n.length() > 1e-4f) {
-            v.nx = n.x; v.ny = n.y; v.nz = n.z;
+        auto it = accum.find(qkey(v.x, v.y, v.z));
+        Vec3 n = (it != accum.end() && it->second.length() > 1e-5f) ? it->second.normalized() : Vec3{0.0f, 0.0f, 1.0f};
+        v.nx = n.x; v.ny = n.y; v.nz = n.z;
+    }
+}
+
+std::vector<size_t> collectSelectedFaceTriangles(const SceneObject& obj) {
+    std::vector<size_t> capTris;
+    size_t numTris = obj.indices.size() / 3;
+    if (numTris == 0) return capTris;
+
+    if (obj.selectedFace >= 0 && static_cast<size_t>(obj.selectedFace) < numTris) {
+        size_t seed = static_cast<size_t>(obj.selectedFace) * 3;
+        const auto& sa = obj.vertices[obj.indices[seed]];
+        const auto& sb = obj.vertices[obj.indices[seed + 1]];
+        const auto& sc = obj.vertices[obj.indices[seed + 2]];
+        Vec3 a0{sa.x, sa.y, sa.z}, b0{sb.x, sb.y, sb.z}, c0{sc.x, sc.y, sc.z};
+        Vec3 seedN = cross(b0 - a0, c0 - a0).normalized();
+        float seedD = dot(seedN, a0);
+        for (size_t t = 0; t + 2 < obj.indices.size(); t += 3) {
+            const auto& va = obj.vertices[obj.indices[t]];
+            const auto& vb = obj.vertices[obj.indices[t + 1]];
+            const auto& vc = obj.vertices[obj.indices[t + 2]];
+            Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+            Vec3 n = cross(b - a, c - a).normalized();
+            Vec3 ctr = (a + b + c) * (1.0f / 3.0f);
+            if (dot(n, seedN) > 0.92f && std::abs(dot(seedN, ctr) - seedD) < 0.035f) {
+                capTris.push_back(t);
+            }
+        }
+        if (!capTris.empty()) return capTris;
+    }
+
+    float maxZ = -1e9f;
+    for (const auto& v : obj.vertices) maxZ = std::max(maxZ, v.z);
+    size_t bestTri = 0;
+    float bestScore = -1e9f;
+    for (size_t t = 0; t + 2 < obj.indices.size(); t += 3) {
+        const auto& va = obj.vertices[obj.indices[t]];
+        const auto& vb = obj.vertices[obj.indices[t + 1]];
+        const auto& vc = obj.vertices[obj.indices[t + 2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        Vec3 n = cross(b - a, c - a).normalized();
+        float cz = (a.z + b.z + c.z) / 3.0f;
+        float score = cz + n.z * 0.5f;
+        if (score > bestScore) { bestScore = score; bestTri = t; }
+        if (n.z > 0.60f && cz >= maxZ - 0.08f) {
+            capTris.push_back(t);
         }
     }
+    if (capTris.empty()) capTris.push_back(bestTri);
+    return capTris;
+}
+
+void extrudeTopFace(SceneObject& obj, float distance) {
+    if (obj.indices.size() < 3 || std::abs(distance) < 1e-4f) return;
+    if (obj.indices.size() / 3 > 11000) return;
+
+    std::vector<size_t> capTris = collectSelectedFaceTriangles(obj);
+    if (capTris.empty()) return;
+
+    auto qkey = [](const Vec3& p) -> std::tuple<int,int,int> {
+        return {static_cast<int>(std::round(p.x * 1000.0f)),
+                static_cast<int>(std::round(p.y * 1000.0f)),
+                static_cast<int>(std::round(p.z * 1000.0f))};
+    };
+    struct EdgeRec { Vec3 a, b; int count; };
+    std::vector<EdgeRec> edges;
+    auto addEdge = [&](const Vec3& p0, const Vec3& p1) {
+        auto k0 = qkey(p0), k1 = qkey(p1);
+        for (auto& e : edges) {
+            if ((qkey(e.a) == k0 && qkey(e.b) == k1) || (qkey(e.a) == k1 && qkey(e.b) == k0)) {
+                e.count++;
+                return;
+            }
+        }
+        edges.push_back({p0, p1, 1});
+    };
+
+    Vec3 avgN{0, 0, 0};
+    for (size_t t : capTris) {
+        const auto& va = obj.vertices[obj.indices[t]];
+        const auto& vb = obj.vertices[obj.indices[t + 1]];
+        const auto& vc = obj.vertices[obj.indices[t + 2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        avgN = avgN + cross(b - a, c - a).normalized();
+        addEdge(a, b); addEdge(b, c); addEdge(c, a);
+    }
+    avgN = avgN.normalized();
+    if (avgN.length() < 0.1f) avgN = {0, 0, 1};
+    Vec3 delta = avgN * distance;
+
+    for (size_t t : capTris) {
+        for (int k = 0; k < 3; ++k) {
+            uint32_t idx = obj.indices[t + k];
+            Vertex v = obj.vertices[idx];
+            v.x += delta.x; v.y += delta.y; v.z += delta.z;
+            uint32_t newIdx = static_cast<uint32_t>(obj.vertices.size());
+            obj.vertices.push_back(v);
+            obj.indices[t + k] = newIdx;
+        }
+    }
+    for (const auto& e : edges) {
+        if (e.count == 1) {
+            addQuad(obj.vertices, obj.indices, e.a, e.b, e.b + delta, e.a + delta);
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+void insetTopFace(SceneObject& obj, float factor) {
+    if (obj.indices.size() < 3) return;
+    if (obj.indices.size() / 3 > 11000) return;
+    factor = std::clamp(factor, 0.08f, 0.75f);
+
+    std::vector<size_t> capTris = collectSelectedFaceTriangles(obj);
+    if (capTris.empty()) return;
+
+    Vec3 center{0, 0, 0};
+    int cnt = 0;
+    auto qkey = [](const Vec3& p) -> std::tuple<int,int,int> {
+        return {static_cast<int>(std::round(p.x * 1000.0f)),
+                static_cast<int>(std::round(p.y * 1000.0f)),
+                static_cast<int>(std::round(p.z * 1000.0f))};
+    };
+    struct EdgeRec { Vec3 a, b; int count; };
+    std::vector<EdgeRec> edges;
+    auto addEdge = [&](const Vec3& p0, const Vec3& p1) {
+        auto k0 = qkey(p0), k1 = qkey(p1);
+        for (auto& e : edges) {
+            if ((qkey(e.a) == k0 && qkey(e.b) == k1) || (qkey(e.a) == k1 && qkey(e.b) == k0)) {
+                e.count++;
+                return;
+            }
+        }
+        edges.push_back({p0, p1, 1});
+    };
+
+    for (size_t t : capTris) {
+        const auto& va = obj.vertices[obj.indices[t]];
+        const auto& vb = obj.vertices[obj.indices[t + 1]];
+        const auto& vc = obj.vertices[obj.indices[t + 2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        center = center + a + b + c;
+        cnt += 3;
+        addEdge(a, b); addEdge(b, c); addEdge(c, a);
+    }
+    if (cnt == 0) return;
+    center = center * (1.0f / float(cnt));
+    auto lerpPt = [&](const Vec3& p) { return p + (center - p) * factor; };
+
+    for (size_t t : capTris) {
+        for (int k = 0; k < 3; ++k) {
+            uint32_t idx = obj.indices[t + k];
+            Vertex v = obj.vertices[idx];
+            Vec3 np = lerpPt({v.x, v.y, v.z});
+            v.x = np.x; v.y = np.y; v.z = np.z;
+            uint32_t newIdx = static_cast<uint32_t>(obj.vertices.size());
+            obj.vertices.push_back(v);
+            obj.indices[t + k] = newIdx;
+        }
+    }
+    for (const auto& e : edges) {
+        if (e.count == 1) {
+            addQuad(obj.vertices, obj.indices, e.a, e.b, lerpPt(e.b), lerpPt(e.a));
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+bool deleteSelectedFace(SceneObject& obj) {
+    size_t totalTris = obj.indices.size() / 3;
+    if (totalTris <= 4) return false;
+    std::vector<size_t> capTris = collectSelectedFaceTriangles(obj);
+    if (capTris.empty() || totalTris - capTris.size() < 4) return false;
+
+    std::vector<bool> removeMask(totalTris, false);
+    for (size_t t : capTris) removeMask[t / 3] = true;
+
+    std::vector<uint32_t> nextI;
+    nextI.reserve(obj.indices.size());
+    for (size_t tri = 0; tri < totalTris; ++tri) {
+        if (!removeMask[tri]) {
+            nextI.push_back(obj.indices[tri * 3]);
+            nextI.push_back(obj.indices[tri * 3 + 1]);
+            nextI.push_back(obj.indices[tri * 3 + 2]);
+        }
+    }
+    if (nextI.size() < 12) return false;
+    obj.indices = std::move(nextI);
+    obj.selectedFace = -1;
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+bool triangulateMesh(SceneObject& obj, int maxTris) {
+    size_t curTris = obj.indices.size() / 3;
+    if (curTris == 0 || static_cast<int>(curTris * 3) > maxTris) return false;
+    std::vector<Vertex> newV;
+    std::vector<uint32_t> newI;
+    newV.reserve(curTris * 9);
+    newI.reserve(curTris * 9);
+    for (size_t t = 0; t + 2 < obj.indices.size(); t += 3) {
+        const auto& va = obj.vertices[obj.indices[t]];
+        const auto& vb = obj.vertices[obj.indices[t + 1]];
+        const auto& vc = obj.vertices[obj.indices[t + 2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        Vec3 ctr = (a + b + c) * (1.0f / 3.0f);
+        addTri(newV, newI, a, b, ctr);
+        addTri(newV, newI, b, c, ctr);
+        addTri(newV, newI, c, a, ctr);
+    }
+    obj.vertices = std::move(newV);
+    obj.indices = std::move(newI);
+    obj.selectedFace = -1;
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+bool joinMeshes(const std::vector<const SceneObject*>& sources, int newId, const std::string& name, SceneObject& outObj, int maxTris) {
+    if (sources.size() < 2) return false;
+    size_t totalTris = 0;
+    for (const auto* s : sources) {
+        if (!s || s->objectType != 0 || s->indices.empty()) continue;
+        totalTris += s->indices.size() / 3;
+    }
+    if (totalTris < 4 || static_cast<int>(totalTris) > maxTris) return false;
+
+    std::vector<Vertex> worldV;
+    std::vector<uint32_t> worldI;
+    Vec3 minP{1e9f, 1e9f, 1e9f}, maxP{-1e9f, -1e9f, -1e9f};
+    const SceneObject* primary = nullptr;
+
+    for (const auto* s : sources) {
+        if (!s || s->objectType != 0 || s->indices.empty()) continue;
+        if (!primary) primary = s;
+        Mat4 model = s->getModelMatrix();
+        Mat3 nMat = s->getNormalMatrix();
+        uint32_t base = static_cast<uint32_t>(worldV.size());
+        for (const auto& v : s->vertices) {
+            Vec3 wp = model.transformPoint({v.x, v.y, v.z});
+            Vec3 wn = nMat.transformDir({v.nx, v.ny, v.nz}).normalized();
+            worldV.push_back({wp.x, wp.y, wp.z, wn.x, wn.y, wn.z});
+            minP.x = std::min(minP.x, wp.x); maxP.x = std::max(maxP.x, wp.x);
+            minP.y = std::min(minP.y, wp.y); maxP.y = std::max(maxP.y, wp.y);
+            minP.z = std::min(minP.z, wp.z); maxP.z = std::max(maxP.z, wp.z);
+        }
+        for (uint32_t idx : s->indices) worldI.push_back(idx + base);
+    }
+    if (!primary || worldI.size() < 12) return false;
+
+    Vec3 center = (minP + maxP) * 0.5f;
+    for (auto& v : worldV) {
+        v.x -= center.x; v.y -= center.y; v.z -= center.z;
+    }
+
+    outObj = SceneObject();
+    outObj.id = newId;
+    outObj.objectType = 0;
+    outObj.name = name.empty() ? "Joined_Mesh" : name;
+    outObj.position = center;
+    outObj.rotation = {0, 0, 0};
+    outObj.scale = {1, 1, 1};
+    outObj.color = primary->color;
+    outObj.roughness = primary->roughness;
+    outObj.metallic = primary->metallic;
+    outObj.emission = primary->emission;
+    outObj.alpha = primary->alpha;
+    outObj.smoothShading = primary->smoothShading;
+    outObj.vertices = std::move(worldV);
+    outObj.indices = std::move(worldI);
+    if (outObj.smoothShading) recomputeSmoothNormals(outObj); else recomputeFlatNormals(outObj);
+    return true;
+}
+
+static void clipTriAgainstPlane(const Vec3& a, const Vec3& b, const Vec3& c, int axis, float cutCoord,
+                                std::vector<std::array<Vec3, 3>>& negOut, std::vector<std::array<Vec3, 3>>& posOut) {
+    auto getC = [axis](const Vec3& p) { return axis == 0 ? p.x : (axis == 1 ? p.y : p.z); };
+    float da = getC(a) - cutCoord;
+    float db = getC(b) - cutCoord;
+    float dc = getC(c) - cutCoord;
+    const float eps = 1e-5f;
+    if (da <= eps && db <= eps && dc <= eps) { negOut.push_back({a, b, c}); return; }
+    if (da >= -eps && db >= -eps && dc >= -eps) { posOut.push_back({a, b, c}); return; }
+
+    auto clipSide = [&](bool keepPos, std::vector<std::array<Vec3, 3>>& out) {
+        Vec3 inPts[3] = {a, b, c};
+        float dVals[3] = {da, db, dc};
+        std::vector<Vec3> poly;
+        for (int i = 0; i < 3; ++i) {
+            int j = (i + 1) % 3;
+            bool inI = keepPos ? (dVals[i] >= -eps) : (dVals[i] <= eps);
+            bool inJ = keepPos ? (dVals[j] >= -eps) : (dVals[j] <= eps);
+            if (inI) poly.push_back(inPts[i]);
+            if (inI != inJ) {
+                float denom = dVals[i] - dVals[j];
+                float t = (std::abs(denom) > 1e-7f) ? std::clamp(dVals[i] / denom, 0.0f, 1.0f) : 0.5f;
+                poly.push_back(inPts[i] + (inPts[j] - inPts[i]) * t);
+            }
+        }
+        for (size_t k = 1; k + 1 < poly.size(); ++k) {
+            Vec3 e1 = poly[k] - poly[0], e2 = poly[k + 1] - poly[0];
+            if (cross(e1, e2).length() > 1e-7f) {
+                out.push_back({poly[0], poly[k], poly[k + 1]});
+            }
+        }
+    };
+    clipSide(false, negOut);
+    clipSide(true, posOut);
+}
+
+bool slabSliceMesh(SceneObject& obj, int axis, int slabCount, bool splitParts, std::vector<SceneObject>& outSplitParts, int& nextId, int maxTris) {
+    if (obj.objectType != 0 || obj.indices.size() < 12) return false;
+    axis = std::clamp(axis, 0, 2);
+    slabCount = std::clamp(slabCount, 2, 4);
+    outSplitParts.clear();
+
+    auto getC = [axis](const Vertex& v) { return axis == 0 ? v.x : (axis == 1 ? v.y : v.z); };
+    float minC = 1e9f, maxC = -1e9f;
+    for (const auto& v : obj.vertices) {
+        float c = getC(v);
+        minC = std::min(minC, c);
+        maxC = std::max(maxC, c);
+    }
+    if (maxC - minC < 1e-3f) return false;
+
+    std::vector<std::array<Vec3, 3>> currentTris;
+    currentTris.reserve(obj.indices.size() / 3);
+    for (size_t t = 0; t + 2 < obj.indices.size(); t += 3) {
+        const auto& va = obj.vertices[obj.indices[t]];
+        const auto& vb = obj.vertices[obj.indices[t + 1]];
+        const auto& vc = obj.vertices[obj.indices[t + 2]];
+        currentTris.push_back({Vec3{va.x, va.y, va.z}, Vec3{vb.x, vb.y, vb.z}, Vec3{vc.x, vc.y, vc.z}});
+    }
+
+    std::vector<std::vector<std::array<Vec3, 3>>> buckets(slabCount);
+    std::vector<std::array<Vec3, 3>> remainder = std::move(currentTris);
+    for (int s = 0; s < slabCount - 1; ++s) {
+        float cut = minC + (maxC - minC) * (static_cast<float>(s + 1) / static_cast<float>(slabCount));
+        std::vector<std::array<Vec3, 3>> negPart, posPart;
+        for (const auto& tri : remainder) {
+            clipTriAgainstPlane(tri[0], tri[1], tri[2], axis, cut, negPart, posPart);
+        }
+        buckets[s] = std::move(negPart);
+        remainder = std::move(posPart);
+    }
+    buckets[slabCount - 1] = std::move(remainder);
+
+    size_t totalOutTris = 0;
+    for (const auto& b : buckets) totalOutTris += b.size();
+    if (totalOutTris < 4 || static_cast<int>(totalOutTris) > maxTris) return false;
+
+    if (!splitParts) {
+        std::vector<Vertex> newV;
+        std::vector<uint32_t> newI;
+        newV.reserve(totalOutTris * 3);
+        newI.reserve(totalOutTris * 3);
+        for (const auto& b : buckets) {
+            for (const auto& tri : b) addTri(newV, newI, tri[0], tri[1], tri[2]);
+        }
+        if (newI.size() < 12) return false;
+        obj.vertices = std::move(newV);
+        obj.indices = std::move(newI);
+        obj.selectedFace = -1;
+        if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+        return true;
+    }
+
+    float gap = 0.08f;
+    float midIdx = (slabCount - 1) * 0.5f;
+    for (int s = 0; s < slabCount; ++s) {
+        if (buckets[s].size() < 4) continue;
+        SceneObject part = obj;
+        part.id = nextId++;
+        part.name = obj.name + "_Slab" + std::to_string(s + 1);
+        part.vertices.clear();
+        part.indices.clear();
+        part.selectedFace = -1;
+        for (const auto& tri : buckets[s]) addTri(part.vertices, part.indices, tri[0], tri[1], tri[2]);
+        float shift = (static_cast<float>(s) - midIdx) * gap;
+        if (axis == 0) part.position.x += shift;
+        else if (axis == 1) part.position.y += shift;
+        else part.position.z += shift;
+        if (part.smoothShading) recomputeSmoothNormals(part); else recomputeFlatNormals(part);
+        outSplitParts.push_back(std::move(part));
+    }
+    return !outSplitParts.empty();
+}
+
+bool applyShapeMold(SceneObject& obj, int moldType, float amount) {
+    if (obj.objectType != 0 || obj.vertices.empty() || obj.indices.size() < 12) return false;
+    amount = std::clamp(amount, -1.0f, 1.0f);
+    if (std::abs(amount) < 1e-4f) return false;
+
+    Vec3 minP{1e9f, 1e9f, 1e9f}, maxP{-1e9f, -1e9f, -1e9f};
+    for (const auto& v : obj.vertices) {
+        minP.x = std::min(minP.x, v.x); maxP.x = std::max(maxP.x, v.x);
+        minP.y = std::min(minP.y, v.y); maxP.y = std::max(maxP.y, v.y);
+        minP.z = std::min(minP.z, v.z); maxP.z = std::max(maxP.z, v.z);
+    }
+    Vec3 center = (minP + maxP) * 0.5f;
+    float spanZ = std::max(maxP.z - minP.z, 0.05f);
+    float maxR = std::max((maxP - minP).length() * 0.5f, 0.1f);
+
+    for (auto& v : obj.vertices) {
+        float t = std::clamp((v.z - minP.z) / spanZ, 0.0f, 1.0f);
+        if (moldType == 0) {
+            float f = std::max(0.08f, 1.0f - amount * 0.78f * t);
+            v.x = center.x + (v.x - center.x) * f;
+            v.y = center.y + (v.y - center.y) * f;
+        } else if (moldType == 1) {
+            float ang = amount * 1.15f * (t - 0.5f);
+            float dx = v.x - center.x;
+            float dz = v.z - center.z;
+            float c = std::cos(ang), s = std::sin(ang);
+            v.x = center.x + dx * c + dz * s + amount * 0.28f * t * t;
+            v.z = center.z - dx * s + dz * c;
+        } else if (moldType == 2) {
+            float ang = amount * PI * 0.85f * t;
+            float dx = v.x - center.x;
+            float dy = v.y - center.y;
+            float c = std::cos(ang), s = std::sin(ang);
+            v.x = center.x + dx * c - dy * s;
+            v.y = center.y + dx * s + dy * c;
+        } else {
+            Vec3 d{v.x - center.x, v.y - center.y, v.z - center.z};
+            float len = d.length();
+            if (len > 1e-5f) {
+                Vec3 spherePt = center + d * (maxR / len);
+                float blend = std::clamp(std::abs(amount) * 0.65f, 0.0f, 0.85f);
+                v.x = v.x + (spherePt.x - v.x) * blend;
+                v.y = v.y + (spherePt.y - v.y) * blend;
+                v.z = v.z + (spherePt.z - v.z) * blend;
+            }
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+static float cross2D(const Vec3& o, const Vec3& a, const Vec3& b) {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+static bool pointInTri2D(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+    float c1 = cross2D(a, b, p);
+    float c2 = cross2D(b, c, p);
+    float c3 = cross2D(c, a, p);
+    return (c1 >= -1e-5f && c2 >= -1e-5f && c3 >= -1e-5f);
+}
+
+bool buildMeshFromTrace2D(const SceneObject& graphSheet, int newId, const std::string& name,
+                          float depth, float roundness, int smoothSteps, SceneObject& outObj) {
+    if (graphSheet.tracePoints.size() < 3) return false;
+    depth = std::clamp(depth, 0.04f, 2.0f);
+    roundness = std::clamp(roundness, 0.0f, 1.0f);
+    smoothSteps = std::clamp(smoothSteps, 0, 3);
+
+    std::vector<Vec3> poly;
+    for (const auto& pt : graphSheet.tracePoints) {
+        if (poly.empty() || std::hypot(pt.x - poly.back().x, pt.y - poly.back().y) > 0.015f) {
+            poly.push_back({pt.x, pt.y, 0.0f});
+        }
+    }
+    if (poly.size() >= 2 && std::hypot(poly.front().x - poly.back().x, poly.front().y - poly.back().y) < 0.015f) {
+        poly.pop_back();
+    }
+    if (poly.size() < 3) return false;
+
+    float signedArea = 0.0f;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const auto& p0 = poly[i];
+        const auto& p1 = poly[(i + 1) % poly.size()];
+        signedArea += (p0.x * p1.y - p1.x * p0.y);
+    }
+    if (std::abs(signedArea) < 1e-5f) return false;
+    if (signedArea < 0.0f) std::reverse(poly.begin(), poly.end());
+
+    std::vector<int> idxList(poly.size());
+    for (size_t i = 0; i < poly.size(); ++i) idxList[i] = static_cast<int>(i);
+    std::vector<std::array<int, 3>> capTris;
+    int guard = static_cast<int>(poly.size() * poly.size()) + 16;
+    while (idxList.size() > 3 && guard-- > 0) {
+        bool clipped = false;
+        size_t n = idxList.size();
+        for (size_t i = 0; i < n; ++i) {
+            int iPrev = idxList[(i + n - 1) % n];
+            int iCurr = idxList[i];
+            int iNext = idxList[(i + 1) % n];
+            if (cross2D(poly[iPrev], poly[iCurr], poly[iNext]) <= 1e-6f) continue;
+            bool anyInside = false;
+            for (size_t j = 0; j < n; ++j) {
+                int ij = idxList[j];
+                if (ij == iPrev || ij == iCurr || ij == iNext) continue;
+                if (pointInTri2D(poly[ij], poly[iPrev], poly[iCurr], poly[iNext])) {
+                    anyInside = true;
+                    break;
+                }
+            }
+            if (!anyInside) {
+                capTris.push_back({iPrev, iCurr, iNext});
+                idxList.erase(idxList.begin() + static_cast<long>(i));
+                clipped = true;
+                break;
+            }
+        }
+        if (!clipped) break;
+    }
+    if (idxList.size() == 3) {
+        capTris.push_back({idxList[0], idxList[1], idxList[2]});
+    }
+    if (capTris.empty()) return false;
+
+    float halfD = depth * 0.5f;
+    Vec3 center2D{0, 0, 0};
+    for (const auto& p : poly) center2D += p;
+    center2D = center2D * (1.0f / static_cast<float>(poly.size()));
+
+    outObj = SceneObject();
+    outObj.id = newId;
+    outObj.objectType = 0;
+    outObj.name = name.empty() ? "Traced_3D" : name;
+    outObj.position = graphSheet.position;
+    outObj.rotation = graphSheet.rotation;
+    outObj.scale = graphSheet.scale;
+    outObj.color = {0.78f, 0.80f, 0.85f};
+    outObj.smoothShading = (roundness > 0.25f || smoothSteps > 0);
+
+    float insetF = roundness * 0.14f;
+    auto insetPt = [&](const Vec3& p) { return p + (center2D - p) * insetF; };
+    float midZ = halfD * (1.0f - roundness * 0.35f);
+
+    for (const auto& t : capTris) {
+        Vec3 a = insetPt(poly[t[0]]), b = insetPt(poly[t[1]]), c = insetPt(poly[t[2]]);
+        addTri(outObj.vertices, outObj.indices, {a.x, a.y, halfD}, {b.x, b.y, halfD}, {c.x, c.y, halfD});
+        addTri(outObj.vertices, outObj.indices, {a.x, a.y, -halfD}, {c.x, c.y, -halfD}, {b.x, b.y, -halfD});
+    }
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const Vec3& p0 = poly[i];
+        const Vec3& p1 = poly[(i + 1) % poly.size()];
+        if (roundness > 0.05f) {
+            Vec3 q0 = insetPt(p0), q1 = insetPt(p1);
+            addQuad(outObj.vertices, outObj.indices, {p0.x, p0.y, -midZ}, {p1.x, p1.y, -midZ}, {p1.x, p1.y, midZ}, {p0.x, p0.y, midZ});
+            addQuad(outObj.vertices, outObj.indices, {p0.x, p0.y, midZ}, {p1.x, p1.y, midZ}, {q1.x, q1.y, halfD}, {q0.x, q0.y, halfD});
+            addQuad(outObj.vertices, outObj.indices, {q0.x, q0.y, -halfD}, {q1.x, q1.y, -halfD}, {p1.x, p1.y, -midZ}, {p0.x, p0.y, -midZ});
+        } else {
+            addQuad(outObj.vertices, outObj.indices, {p0.x, p0.y, -halfD}, {p1.x, p1.y, -halfD}, {p1.x, p1.y, halfD}, {p0.x, p0.y, halfD});
+        }
+    }
+
+    for (int s = 0; s < smoothSteps; ++s) {
+        smoothMesh(outObj, 0.28f);
+    }
+    if (outObj.smoothShading) recomputeSmoothNormals(outObj); else recomputeFlatNormals(outObj);
+    return outObj.indices.size() >= 12;
 }
 
 bool subdivideMesh(SceneObject& obj, int maxTris) {
@@ -767,14 +1248,14 @@ void smoothMesh(SceneObject& obj, float factor) {
 }
 
 void mergeWeldMesh(SceneObject& obj, float threshold) {
-    if (obj.vertices.empty()) return;
+    if (obj.vertices.empty() || obj.indices.size() < 12) return;
+    std::vector<Vertex> backupV = obj.vertices;
     float invT = 1.0f / std::max(threshold, 0.005f);
     for (auto& v : obj.vertices) {
         v.x = std::round(v.x * invT) / invT;
         v.y = std::round(v.y * invT) / invT;
         v.z = std::round(v.z * invT) / invT;
     }
-    // Remove degenerate triangles created by weld
     std::vector<uint32_t> cleanI;
     cleanI.reserve(obj.indices.size());
     for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
@@ -788,7 +1269,12 @@ void mergeWeldMesh(SceneObject& obj, float threshold) {
             cleanI.push_back(obj.indices[i+2]);
         }
     }
-    if (!cleanI.empty()) obj.indices = std::move(cleanI);
+    // Safety guard: NEVER allow Weld/Decimate to destroy an object below 4 triangles!
+    if (cleanI.size() >= 12) {
+        obj.indices = std::move(cleanI);
+    } else {
+        obj.vertices = std::move(backupV);
+    }
     if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
 }
 
