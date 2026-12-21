@@ -181,10 +181,7 @@ fun ForgeStudioScreen(
 
     fun triggerCleanRenderPng() {
         val vp = viewportRef ?: return
-        NativeEngine.setCleanRenderMode(true)
-        vp.requestRender()
-        vp.captureFrame { bmp ->
-            NativeEngine.setCleanRenderMode(false)
+        vp.captureFrame(cleanRender = true) { bmp ->
             vp.requestRender()
             if (bmp != null) {
                 onRequestSaveRenderPng(bmp)
@@ -226,7 +223,7 @@ fun ForgeStudioScreen(
                     .clickable {
                         val vp = viewportRef
                         if (vp != null) {
-                            vp.captureFrame { bmp -> onBackHome(bmp) }
+                            vp.captureFrame(cleanRender = false) { bmp -> onBackHome(bmp) }
                         } else {
                             onBackHome(null)
                         }
@@ -1589,7 +1586,7 @@ fun ForgeStudioScreen(
                                 activePopup = ActivePopup.NONE
                                 val vp = viewportRef
                                 if (vp != null) {
-                                    vp.captureFrame { bmp ->
+                                    vp.captureFrame(cleanRender = false) { bmp ->
                                         onSaveLocalNow(bmp)
                                         showToast("Saved locally!")
                                     }
