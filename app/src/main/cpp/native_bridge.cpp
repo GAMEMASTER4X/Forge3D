@@ -108,4 +108,50 @@ JNIEXPORT jstring JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_exportF3D(J
     return env->NewStringUTF(engine().exportF3D().c_str());
 }
 
+
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_addImagePlane(
+        JNIEnv* env, jobject, jbyteArray rgbaArr, jint width, jint height, jstring name) {
+    jsize len = env->GetArrayLength(rgbaArr);
+    if (len <= 0 || width <= 0 || height <= 0) return -1;
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(rgbaArr, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    return gEngine->addImagePlane(buf.data(), width, height, jstringToStd(env, name));
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSmoothShading(JNIEnv*, jobject, jboolean smooth) {
+    gEngine->setSmoothShading(smooth == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyBevel(JNIEnv*, jobject, jfloat amount) {
+    gEngine->applyBevel(amount);
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyLoopCut(JNIEnv*, jobject) {
+    gEngine->applyLoopCut();
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySmoothMesh(JNIEnv*, jobject, jfloat factor) {
+    gEngine->applySmoothMesh(factor);
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyMergeWeld(JNIEnv*, jobject, jfloat threshold) {
+    gEngine->applyMergeWeld(threshold);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyMirrorModifier(JNIEnv*, jobject, jint axis) {
+    return gEngine->applyMirrorModifier(axis) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyArrayModifier(JNIEnv*, jobject, jint axis, jint count, jfloat offset) {
+    return gEngine->applyArrayModifier(axis, count, offset) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySolidifyModifier(JNIEnv*, jobject, jfloat thickness) {
+    return gEngine->applySolidifyModifier(thickness) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyDecimateModifier(JNIEnv*, jobject) {
+    gEngine->applyDecimateModifier();
+}
+
 } // extern "C"

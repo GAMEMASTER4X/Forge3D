@@ -28,13 +28,13 @@ enum class PrimitiveType {
     Star2D = 11,
     Arch2D = 12,
     Hexagon2D = 13,
-    // Low-Poly Procedural Models (14-19)
+    // Low-Poly Pro Models (14-19)
     ToyCar = 14,
     PineTree = 15,
     CozyHouse = 16,
     Rocket = 17,
     Chair = 18,
-    LowPolyHuman = 19,
+    LowPolyHuman = 19, // Phase 1.10: Articulated Humanoid Robot with 5-finger hands!
     // Scene Essentials (20-21)
     CameraObj = 20,
     LightObj = 21
@@ -42,7 +42,7 @@ enum class PrimitiveType {
 
 struct SceneObject {
     int id = 0;
-    int objectType = 0; // 0=Mesh, 1=Camera, 2=Light
+    int objectType = 0; // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
@@ -53,14 +53,22 @@ struct SceneObject {
     bool visible = true;
     int selectedFace = 0;
 
-    // Phase 1.9 PBR Material, Multi-Light & Camera Properties
+    // PBR Material, Multi-Light & Camera Properties
     float roughness = 0.45f;     // 0.05..1.0
     float metallic = 0.05f;      // 0.0..1.0
     float emission = 0.0f;       // 0.0..2.0
     float alpha = 1.0f;          // 0.1..1.0
-    int lightType = 0;           // 0=Point, 1=Sun, 2=Spot
+    bool smoothShading = false;  // Flat vs Smooth vertex normals
+    int lightType = 0;           // 0=Point (default, no cone), 1=Sun, 2=Spot
     float lightIntensity = 1.2f; // 0.0..4.0
     float cameraFov = 48.0f;     // 20.0..100.0 deg
+
+    // Phase 1.10: 3D Ground Reference Image Plane RGBA Texture Data
+    int textureWidth = 0;
+    int textureHeight = 0;
+    float planeHalfW = 1.0f;
+    float planeHalfH = 1.0f;
+    std::vector<uint8_t> textureRgba;
 
     Mat4 getModelMatrix() const {
         return Mat4::modelMatrix(position, rotation, scale);
@@ -76,10 +84,25 @@ struct SceneObject {
 };
 
 SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name);
+SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH, const std::vector<uint8_t>& rgba);
+
 void recomputeFlatNormals(SceneObject& obj);
+void recomputeSmoothNormals(SceneObject& obj);
+
+// Edit Mode Mesh Tools (Distinct from Modifiers, with anti-lag safety caps)
 void extrudeTopFace(SceneObject& obj, float distance);
 void insetTopFace(SceneObject& obj, float factor);
-void subdivideMesh(SceneObject& obj);
+bool subdivideMesh(SceneObject& obj, int maxTris = 12000);
+void bevelMesh(SceneObject& obj, float amount);
+void loopCutMesh(SceneObject& obj);
+void smoothMesh(SceneObject& obj, float factor);
+void mergeWeldMesh(SceneObject& obj, float threshold);
+
+// Parametric Object Modifiers (Distinct from Edit Mode!)
+bool applyMirrorModifier(SceneObject& obj, int axis); // 0=X, 1=Y, 2=Z
+bool applyArrayModifier(SceneObject& obj, int axis, int count, float offset);
+bool applySolidifyModifier(SceneObject& obj, float thickness);
+void applyDecimateModifier(SceneObject& obj);
 
 // Exporters & Importers
 std::string exportSceneToOBJ(const std::vector<SceneObject>& objects);

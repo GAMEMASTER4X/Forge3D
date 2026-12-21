@@ -22,6 +22,8 @@ import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
 import com.gamemaster4x.forge3d.ui.HomeScreen
 import com.gamemaster4x.forge3d.ui.OrangePulseSplashOverlay
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
@@ -34,7 +36,6 @@ class MainActivity : ComponentActivity() {
 
     private var onProjectsChanged: (() -> Unit)? = null
     private var onSceneImported: ((ForgeProject?) -> Unit)? = null
-    private var onReferenceImagePicked: ((Bitmap?) -> Unit)? = null
 
     private val saveDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -78,17 +79,54 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Phase 1.10: Loads gallery image directly as a real 3D textured plane resting on the XY ground grid
     private val pickRefImageLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             try {
-                val bmp = contentResolver.openInputStream(uri)?.use { stream ->
+                val rawBmp = contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream)
                 }
-                onReferenceImagePicked?.invoke(bmp)
-                if (bmp != null) {
-                    Toast.makeText(this, "Reference image pinned!", Toast.LENGTH_SHORT).show()
+                if (rawBmp == null) {
+                    Toast.makeText(this, "Could not decode selected image.", Toast.LENGTH_SHORT).show()
+                    return@registerForActivityResult
+                }
+                val maxDim = 768
+                val srcW = rawBmp.width.coerceAtLeast(1)
+                val srcH = rawBmp.height.coerceAtLeast(1)
+                val scale = minOf(1f, maxDim.toFloat() / max(srcW, srcH).toFloat())
+                val dstW = (srcW * scale).roundToInt().coerceAtLeast(2)
+                val dstH = (srcH * scale).roundToInt().coerceAtLeast(2)
+                val scaled = if (dstW != srcW || dstH != srcH) {
+                    Bitmap.createScaledBitmap(rawBmp, dstW, dstH, true)
+                } else {
+                    rawBmp
+                }
+                val argb = IntArray(dstW * dstH)
+                scaled.getPixels(argb, 0, dstW, 0, 0, dstW, dstH)
+                val rgba = ByteArray(dstW * dstH * 4)
+                var j = 0
+                for (i in argb.indices) {
+                    val p = argb[i]
+                    rgba[j++] = ((p ushr 16) and 0xFF).toByte()
+                    rgba[j++] = ((p ushr 8) and 0xFF).toByte()
+                    rgba[j++] = (p and 0xFF).toByte()
+                    rgba[j++] = ((p ushr 24) and 0xFF).toByte()
+                }
+                if (scaled !== rawBmp) scaled.recycle()
+                rawBmp.recycle()
+
+                val baseName = resolveDisplayName(uri)
+                    .substringBeforeLast('.')
+                    .ifBlank { "Ref Image" }
+                    .take(24)
+                val id = NativeEngine.addImagePlane(rgba, dstW, dstH, baseName)
+                if (id >= 0) {
+                    onSceneImported?.invoke(null)
+                    Toast.makeText(this, "3D Reference Image Plane added!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Failed to create 3D Image Plane.", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 Toast.makeText(this, "Could not load image: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -174,7 +212,6 @@ class MainActivity : ComponentActivity() {
             var activeProject by remember { mutableStateOf<ForgeProject?>(null) }
             var sceneVersion by remember { mutableIntStateOf(0) }
             var suggestedName by remember { mutableStateOf(repo.generateUniqueProjectName()) }
-            var referenceBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
             fun reloadProjects() {
                 projects = repo.listProjects()
@@ -209,13 +246,9 @@ class MainActivity : ComponentActivity() {
                     }
                     sceneVersion++
                 }
-                onReferenceImagePicked = { bmp ->
-                    if (bmp != null) referenceBitmap = bmp
-                }
                 onDispose {
                     onProjectsChanged = null
                     onSceneImported = null
-                    onReferenceImagePicked = null
                 }
             }
 
@@ -297,9 +330,7 @@ class MainActivity : ComponentActivity() {
                     ForgeStudioScreen(
                         projectName = current.name,
                         sceneVersion = sceneVersion,
-                        referenceBitmap = referenceBitmap,
-                        onClearReferenceImage = { referenceBitmap = null },
-                        onRequestPickReferenceImage = {
+                        onRequestImportImagePlane = {
                             pickRefImageLauncher.launch(arrayOf("image/*"))
                         },
                         onBackHome = { thumbBmp ->

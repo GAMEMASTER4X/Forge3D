@@ -56,9 +56,9 @@ private data class QuickTemplate(
 
 private val kQuickTemplates = listOf(
     QuickTemplate("Default Cube Studio", "Classic Blender-style starter cube", 0, ForgeIconType.OBJECT_PROPS),
-    QuickTemplate("Toy Car Diorama", "Low-poly 4-wheel car base", 14, ForgeIconType.ASSET_CAR),
-    QuickTemplate("Cozy House Scene", "Low-poly cottage with pitched roof", 16, ForgeIconType.ASSET_HOUSE),
-    QuickTemplate("Low-Poly Human Base", "Stylized character starting mesh", 19, ForgeIconType.ASSET_HUMAN),
+    QuickTemplate("Sports Car Studio", "Sleek aerodynamic low-poly sports car", 14, ForgeIconType.ASSET_CAR),
+    QuickTemplate("Suburban House", "Modern house with porch & chimney", 16, ForgeIconType.ASSET_HOUSE),
+    QuickTemplate("Humanoid Robot", "Articulated robot with 5-finger hands", 19, ForgeIconType.ASSET_HUMAN),
     QuickTemplate("Sci-Fi Rocket", "Low-poly space rocket with 3 fins", 17, ForgeIconType.ASSET_ROCKET),
     QuickTemplate("Empty 3D Grid", "Blank scene ready for custom import", -1, ForgeIconType.WIREFRAME)
 )
@@ -126,7 +126,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.9",
+                            "Mobile 3D Studio · Phase 1.10",
                             color = ForgeColors.TextSecondary,
                             fontSize = 10.sp
                         )

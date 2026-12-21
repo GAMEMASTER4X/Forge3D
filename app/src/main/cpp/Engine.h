@@ -5,6 +5,7 @@
 #include <string>
 #include <mutex>
 #include <cstdint>
+#include <unordered_map>
 
 namespace forge {
 
@@ -37,7 +38,8 @@ public:
 
     // Scene operations
     void resetScene(int starterPrimitiveType); // -1 = empty scene, 0..21 = spawn starter asset
-    int addPrimitive(int primitiveType);       // 0..21 (3D, 2D, Low-Poly, Camera, Light)
+    int addPrimitive(int primitiveType);       // 0..21 (3D, 2D, Low-Poly Pro, Camera, Light)
+    int addImagePlane(const uint8_t* rgba, int imgW, int imgH, const std::string& name);
     int importOBJ(const std::string& objText, const std::string& name);
     int importSTL(const uint8_t* data, size_t size, const std::string& name);
     bool loadF3D(const std::string& jsonText);
@@ -52,13 +54,24 @@ public:
     void setTransform(float px, float py, float pz, float rx, float ry, float rz, float sx, float sy, float sz);
     void setSelectedColor(float r, float g, float b);
     void setSelectedMaterial(float roughness, float metallic, float emission, float alpha);
+    void setSmoothShading(bool smooth);
     void setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b);
     void setCameraFov(int id, float fov);
 
-    // Edit Mode operations
+    // Edit Mode Mesh Operations (Distinct from Modifiers)
     void applyExtrude(float distance);
     void applyInset(float factor);
-    void applySubdivide();
+    bool applySubdivide();
+    void applyBevel(float amount);
+    void applyLoopCut();
+    void applySmoothMesh(float factor);
+    void applyMergeWeld(float threshold);
+
+    // Parametric Object Modifiers (Distinct from Edit Mode)
+    bool applyMirrorModifier(int axis);
+    bool applyArrayModifier(int axis, int count, float offset);
+    bool applySolidifyModifier(float thickness);
+    void applyDecimateModifier();
 
     // Modes, Overlays & Studio Backdrop
     void setAppMode(int mode);            // 0=Object, 1=Edit
@@ -128,9 +141,11 @@ private:
     GLuint gridProgram_ = 0;
     GLuint gizmoProgram_ = 0;
     GLuint backdropProgram_ = 0;
+    GLuint imagePlaneProgram_ = 0;
     GLuint gridVao_ = 0;
     GLuint gridVbo_ = 0;
     int gridVertexCount_ = 0;
+    std::unordered_map<int, GLuint> objectTextures_;
 
     void initShaders();
     void initGrid();
@@ -146,6 +161,7 @@ private:
     void drawBackdrop();
     void drawGridAndAxes(const Mat4& vp);
     void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected);
+    void drawImagePlane(const SceneObject& obj, const Mat4& vp, bool isSelected);
     void drawCameraWireframe(const SceneObject& obj, const Mat4& vp, bool isSelected);
     void drawLightWireframe(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
     void drawGizmo(const Vec3& origin, const Mat4& vp);

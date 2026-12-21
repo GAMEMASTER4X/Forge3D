@@ -2,6 +2,7 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
+#include <unordered_map>
 #include <cstring>
 #include <algorithm>
 #include <cctype>
@@ -309,17 +310,38 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
         }
         // --- LOW-POLY PROCEDURAL MODELS (100% Blender Z-Up, Strictly Outward Normals!) ---
         case PrimitiveType::ToyCar: {
+            // Phase 1.10: Sleek Aerodynamic Low-Poly Sports Car (Z-Up, forward = +Y)
             obj.position = {0.0f, 0.0f, 0.0f};
-            // Lower body + cabin + front/rear bumpers (length along Y, height along Z, width along X)
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.34f}, {0.52f, 0.92f, 0.18f});
-            addBox(obj.vertices, obj.indices, {0.0f, -0.08f, 0.66f}, {0.44f, 0.46f, 0.17f});
-            addBox(obj.vertices, obj.indices, {0.0f,  0.95f, 0.24f}, {0.48f, 0.06f, 0.07f});
-            addBox(obj.vertices, obj.indices, {0.0f, -0.95f, 0.24f}, {0.48f, 0.06f, 0.07f});
-            // 4 Wheels along X axis (axis = 0)
-            addCyl(obj.vertices, obj.indices, {-0.54f,  0.55f, 0.22f}, 0.22f, 0.22f, 0.14f, 14, 0);
-            addCyl(obj.vertices, obj.indices, { 0.54f,  0.55f, 0.22f}, 0.22f, 0.22f, 0.14f, 14, 0);
-            addCyl(obj.vertices, obj.indices, {-0.54f, -0.55f, 0.22f}, 0.22f, 0.22f, 0.14f, 14, 0);
-            addCyl(obj.vertices, obj.indices, { 0.54f, -0.55f, 0.22f}, 0.22f, 0.22f, 0.14f, 14, 0);
+            obj.color = {0.82f, 0.28f, 0.24f};
+            obj.roughness = 0.26f;
+            obj.metallic = 0.35f;
+            // Lower aerodynamic chassis + side skirts
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.28f}, {0.56f, 1.04f, 0.14f});
+            addBox(obj.vertices, obj.indices, {0.0f, 0.16f, 0.44f}, {0.52f, 0.86f, 0.08f});
+            // Sculpted sloped hood (+Y front)
+            addQuad(obj.vertices, obj.indices, {-0.50f, 0.34f, 0.52f}, { 0.50f, 0.34f, 0.52f}, { 0.46f, 1.02f, 0.40f}, {-0.46f, 1.02f, 0.40f});
+            // Sloped windshield + roof cabin + fastback rear window
+            addBox(obj.vertices, obj.indices, {0.0f, -0.14f, 0.68f}, {0.42f, 0.36f, 0.15f});
+            addQuad(obj.vertices, obj.indices, {-0.46f, 0.36f, 0.52f}, { 0.46f, 0.36f, 0.52f}, { 0.42f, 0.22f, 0.83f}, {-0.42f, 0.22f, 0.83f});
+            addQuad(obj.vertices, obj.indices, { 0.46f,-0.88f, 0.52f}, {-0.46f,-0.88f, 0.52f}, {-0.42f,-0.50f, 0.83f}, { 0.42f,-0.50f, 0.83f});
+            // Front splitter, rear diffuser & twin headlights
+            addBox(obj.vertices, obj.indices, {0.0f,  1.06f, 0.20f}, {0.54f, 0.06f, 0.06f});
+            addBox(obj.vertices, obj.indices, {0.0f, -1.06f, 0.22f}, {0.54f, 0.06f, 0.08f});
+            addBox(obj.vertices, obj.indices, {-0.34f, 1.04f, 0.36f}, {0.11f, 0.04f, 0.04f});
+            addBox(obj.vertices, obj.indices, { 0.34f, 1.04f, 0.36f}, {0.11f, 0.04f, 0.04f});
+            // Rear Sports Wing Spoiler + Struts
+            addBox(obj.vertices, obj.indices, {-0.32f, -0.94f, 0.60f}, {0.03f, 0.05f, 0.12f});
+            addBox(obj.vertices, obj.indices, { 0.32f, -0.94f, 0.60f}, {0.03f, 0.05f, 0.12f});
+            addBox(obj.vertices, obj.indices, { 0.00f, -0.97f, 0.72f}, {0.52f, 0.10f, 0.025f});
+            // 4 Detailed Wheels + Inner Rims along X axis
+            const float wx[2] = {-0.58f, 0.58f};
+            const float wy[2] = { 0.62f,-0.62f};
+            for (int ix = 0; ix < 2; ++ix) {
+                for (int iy = 0; iy < 2; ++iy) {
+                    addCyl(obj.vertices, obj.indices, {wx[ix], wy[iy], 0.23f}, 0.23f, 0.23f, 0.16f, 16, 0);
+                    addCyl(obj.vertices, obj.indices, {wx[ix] * 1.05f, wy[iy], 0.23f}, 0.13f, 0.13f, 0.06f, 12, 0);
+                }
+            }
             break;
         }
         case PrimitiveType::PineTree: {
@@ -331,16 +353,33 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
             break;
         }
         case PrimitiveType::CozyHouse: {
+            // Phase 1.10: Modern Suburban Low-Poly House (Z-Up)
             obj.position = {0.0f, 0.0f, 0.0f};
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.45f}, {0.65f, 0.55f, 0.45f});
-            addBox(obj.vertices, obj.indices, {0.0f, -0.57f, 0.26f}, {0.16f, 0.04f, 0.26f});
-            addBox(obj.vertices, obj.indices, {0.36f, 0.18f, 1.24f}, {0.11f, 0.11f, 0.26f});
-            // Pitched triangular gable roof (Z-Up)
-            float rx = 0.76f, ry = 0.65f, z0 = 0.90f, zPeak = 1.48f;
+            obj.color = {0.82f, 0.76f, 0.68f};
+            // Stone foundation plinth + main body + side wing
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.07f}, {0.84f, 0.66f, 0.07f});
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.56f}, {0.78f, 0.60f, 0.44f});
+            // Front porch overhang, pillars & entry steps
+            addBox(obj.vertices, obj.indices, {0.0f, -0.74f, 0.04f}, {0.32f, 0.16f, 0.04f});
+            addBox(obj.vertices, obj.indices, {0.0f, -0.74f, 0.62f}, {0.34f, 0.18f, 0.035f});
+            addBox(obj.vertices, obj.indices, {-0.28f, -0.84f, 0.34f}, {0.035f, 0.035f, 0.28f});
+            addBox(obj.vertices, obj.indices, { 0.28f, -0.84f, 0.34f}, {0.035f, 0.035f, 0.28f});
+            // Recessed Front Door + Framed Front & Side Windows
+            addBox(obj.vertices, obj.indices, { 0.00f, -0.61f, 0.36f}, {0.15f, 0.03f, 0.26f});
+            addBox(obj.vertices, obj.indices, {-0.48f, -0.61f, 0.56f}, {0.14f, 0.03f, 0.14f});
+            addBox(obj.vertices, obj.indices, { 0.48f, -0.61f, 0.56f}, {0.14f, 0.03f, 0.14f});
+            addBox(obj.vertices, obj.indices, { 0.79f,  0.00f, 0.56f}, {0.03f, 0.18f, 0.14f});
+            addBox(obj.vertices, obj.indices, {-0.79f,  0.00f, 0.56f}, {0.03f, 0.18f, 0.14f});
+            // Brick Chimney with Cap
+            addBox(obj.vertices, obj.indices, {0.42f, 0.20f, 1.36f}, {0.11f, 0.11f, 0.30f});
+            addBox(obj.vertices, obj.indices, {0.42f, 0.20f, 1.67f}, {0.14f, 0.14f, 0.03f});
+            // Thick Overhanging Pitched Gable Roof (Z-Up)
+            float rx = 0.90f, ry = 0.74f, z0 = 0.98f, zPeak = 1.62f;
             addQuad(obj.vertices, obj.indices, {-rx, -ry, z0}, { rx, -ry, z0}, { rx, 0, zPeak}, {-rx, 0, zPeak});
             addQuad(obj.vertices, obj.indices, { rx,  ry, z0}, {-rx,  ry, z0}, {-rx, 0, zPeak}, { rx, 0, zPeak});
             addTri(obj.vertices, obj.indices, {-rx,  ry, z0}, {-rx, -ry, z0}, {-rx, 0, zPeak});
             addTri(obj.vertices, obj.indices, { rx, -ry, z0}, { rx,  ry, z0}, { rx, 0, zPeak});
+            addQuad(obj.vertices, obj.indices, {-rx,  ry, z0}, { rx,  ry, z0}, { rx, -ry, z0}, {-rx, -ry, z0});
             break;
         }
         case PrimitiveType::Rocket: {
@@ -380,17 +419,56 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
             break;
         }
         case PrimitiveType::LowPolyHuman: {
+            // Phase 1.10: Articulated Sci-Fi Humanoid Robot (Full Body + Joints + 5 Individual Fingers!)
             obj.position = {0.0f, 0.0f, 0.0f};
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 1.56f}, {0.16f, 0.16f, 0.17f}); // Head
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 1.35f}, {0.07f, 0.07f, 0.06f}); // Neck
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 1.06f}, {0.23f, 0.13f, 0.24f}); // Torso
-            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.76f}, {0.19f, 0.12f, 0.08f}); // Pelvis
-            addBox(obj.vertices, obj.indices, {-0.33f, 0.0f, 1.02f}, {0.075f, 0.075f, 0.26f}); // L Arm
-            addBox(obj.vertices, obj.indices, { 0.33f, 0.0f, 1.02f}, {0.075f, 0.075f, 0.26f}); // R Arm
-            addBox(obj.vertices, obj.indices, {-0.11f, 0.0f, 0.38f}, {0.08f, 0.085f, 0.32f});  // L Leg
-            addBox(obj.vertices, obj.indices, { 0.11f, 0.0f, 0.38f}, {0.08f, 0.085f, 0.32f});  // R Leg
-            addBox(obj.vertices, obj.indices, {-0.11f, -0.04f, 0.045f}, {0.085f, 0.13f, 0.045f}); // L Foot
-            addBox(obj.vertices, obj.indices, { 0.11f, -0.04f, 0.045f}, {0.085f, 0.13f, 0.045f}); // R Foot
+            obj.color = {0.82f, 0.85f, 0.90f};
+            obj.roughness = 0.28f;
+            obj.metallic = 0.55f;
+
+            // Sculpted Helmet Head + Visor + Side Ear Pods + Neck Piston
+            addCyl(obj.vertices, obj.indices, {0.0f, 0.0f, 1.66f}, 0.115f, 0.105f, 0.20f, 12, 2);
+            addCyl(obj.vertices, obj.indices, {0.0f, 0.0f, 1.78f}, 0.105f, 0.04f,  0.06f, 12, 2);
+            addBox(obj.vertices, obj.indices, {0.0f, -0.095f, 1.67f}, {0.085f, 0.035f, 0.045f}); // Visor
+            addCyl(obj.vertices, obj.indices, {-0.12f, 0.0f, 1.66f}, 0.032f, 0.032f, 0.03f, 8, 0);
+            addCyl(obj.vertices, obj.indices, { 0.12f, 0.0f, 1.66f}, 0.032f, 0.032f, 0.03f, 8, 0);
+            addCyl(obj.vertices, obj.indices, {0.0f, 0.0f, 1.50f}, 0.055f, 0.050f, 0.12f, 10, 2); // Neck
+
+            // Armored Chest Plate + Core Emblem + Tapered Waist + Pelvis
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 1.28f}, {0.22f, 0.135f, 0.17f}); // Upper chest
+            addCyl(obj.vertices, obj.indices, {0.0f, -0.135f, 1.30f}, 0.055f, 0.045f, 0.03f, 10, 1); // Chest Core
+            addCyl(obj.vertices, obj.indices, {0.0f, 0.0f, 1.03f}, 0.13f, 0.16f, 0.18f, 10, 2); // Abs/Waist
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.87f}, {0.18f, 0.11f, 0.08f}); // Pelvis
+
+            // Left & Right Articulated Arms + Shoulder/Elbow/Wrist Joints + Palms + 5 Individual Fingers!
+            for (int side = -1; side <= 1; side += 2) {
+                float s = static_cast<float>(side);
+                // Shoulder Ball Joint + Pauldron Armor
+                addCyl(obj.vertices, obj.indices, {s * 0.28f, 0.0f, 1.37f}, 0.075f, 0.075f, 0.09f, 10, 0);
+                // Upper Arm (slightly angled outward in A-pose for clean rigging!)
+                addCyl(obj.vertices, obj.indices, {s * 0.34f, 0.0f, 1.19f}, 0.055f, 0.062f, 0.26f, 10, 2);
+                // Elbow Joint
+                addCyl(obj.vertices, obj.indices, {s * 0.36f, 0.0f, 1.04f}, 0.050f, 0.050f, 0.07f, 10, 0);
+                // Forearm Armor
+                addCyl(obj.vertices, obj.indices, {s * 0.38f, 0.0f, 0.89f}, 0.044f, 0.054f, 0.24f, 10, 2);
+                // Wrist Joint + Palm
+                addBox(obj.vertices, obj.indices, {s * 0.39f, 0.0f, 0.72f}, {0.028f, 0.055f, 0.055f});
+                // 4 Individual Articulated Fingers (Index, Middle, Ring, Pinky)
+                const float fy[4] = {-0.038f, -0.013f, 0.013f, 0.038f};
+                const float fl[4] = { 0.068f,  0.076f, 0.070f, 0.056f};
+                for (int f = 0; f < 4; ++f) {
+                    addBox(obj.vertices, obj.indices, {s * 0.39f, fy[f], 0.665f - fl[f] * 0.45f}, {0.011f, 0.010f, fl[f] * 0.5f});
+                }
+                // Opposable Thumb (angled slightly forward & inward)
+                addBox(obj.vertices, obj.indices, {s * 0.37f, -0.065f, 0.705f}, {0.012f, 0.022f, 0.014f});
+                addBox(obj.vertices, obj.indices, {s * 0.365f, -0.082f, 0.680f}, {0.011f, 0.012f, 0.022f});
+
+                // Hip Joint + Thigh + Knee Joint + Calf + Ankle + Armored Boot
+                addCyl(obj.vertices, obj.indices, {s * 0.115f, 0.0f, 0.80f}, 0.068f, 0.068f, 0.08f, 10, 0);
+                addCyl(obj.vertices, obj.indices, {s * 0.120f, 0.0f, 0.60f}, 0.064f, 0.080f, 0.34f, 10, 2);
+                addCyl(obj.vertices, obj.indices, {s * 0.120f, 0.0f, 0.42f}, 0.058f, 0.058f, 0.07f, 10, 0);
+                addCyl(obj.vertices, obj.indices, {s * 0.120f, 0.0f, 0.24f}, 0.052f, 0.066f, 0.32f, 10, 2);
+                addBox(obj.vertices, obj.indices, {s * 0.120f, -0.035f, 0.045f}, {0.068f, 0.130f, 0.045f});
+            }
             break;
         }
         case PrimitiveType::CameraObj: {
@@ -406,11 +484,10 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
         case PrimitiveType::LightObj: {
             obj.objectType = 2;
             obj.position = {2.2f, -2.0f, 2.8f};
-            obj.rotation = {wrapAngle360(28.0f), wrapAngle360(-28.0f), 0.0f}; // Aim beam toward center
-            obj.color = {1.0f, 0.90f, 0.52f};
-            obj.lightType = 2; // Default Spot with crisp visible directional beam cone!
+            obj.rotation = {0.0f, 0.0f, 0.0f};
+            obj.color = {1.0f, 0.92f, 0.62f};
+            obj.lightType = 0; // Phase 1.10: Default Point Light (clean Blender dot + rings, NO annoying cone!)
             obj.lightIntensity = 1.4f;
-            // Minimal proxy box for bounds (actual viewport draw uses crisp Blender Wireframe Light + Beam!)
             addBox(obj.vertices, obj.indices, {0, 0, 0}, {0.16f, 0.16f, 0.16f});
             break;
         }
@@ -484,8 +561,69 @@ void insetTopFace(SceneObject& obj, float factor) {
     addQuad(obj.vertices, obj.indices, d, a, a2, d2);
 }
 
-void subdivideMesh(SceneObject& obj) {
-    if (obj.indices.size() / 3 > 12000) return;
+SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH, const std::vector<uint8_t>& rgba) {
+    SceneObject obj;
+    obj.id = id;
+    obj.objectType = 3; // 3D Ground Reference Image Plane
+    obj.name = name;
+    obj.position = {0.0f, 0.0f, 0.015f}; // Lies cleanly on 3D XY Ground Grid
+    obj.rotation = {0.0f, 0.0f, 0.0f};
+    obj.scale = {1.0f, 1.0f, 1.0f};
+    obj.color = {1.0f, 1.0f, 1.0f};
+    obj.alpha = 0.96f;
+    obj.textureWidth = imgW;
+    obj.textureHeight = imgH;
+    obj.textureRgba = rgba;
+
+    float aspect = (imgH > 0) ? (static_cast<float>(imgW) / static_cast<float>(imgH)) : 1.0f;
+    aspect = std::clamp(aspect, 0.35f, 3.0f);
+    float halfH = 1.15f;
+    float halfW = halfH * aspect;
+    obj.planeHalfW = halfW;
+    obj.planeHalfH = halfH;
+
+    // Double-sided thin 0.01m slab in XY plane so rotation upright (Rx=90) is visible from both front & back!
+    addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.0f}, {halfW, halfH, 0.005f});
+    recomputeFlatNormals(obj);
+    return obj;
+}
+
+void recomputeSmoothNormals(SceneObject& obj) {
+    struct KeyHash {
+        size_t operator()(const std::tuple<int,int,int>& k) const noexcept {
+            size_t h1 = std::hash<int>{}(std::get<0>(k));
+            size_t h2 = std::hash<int>{}(std::get<1>(k));
+            size_t h3 = std::hash<int>{}(std::get<2>(k));
+            return h1 ^ (h2 << 1) ^ (h3 << 2);
+        }
+    };
+    auto quant = [](float v) { return static_cast<int>(std::round(v * 2000.0f)); };
+    std::unordered_map<std::tuple<int,int,int>, Vec3, KeyHash> accum;
+    accum.reserve(obj.vertices.size());
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        const auto& va = obj.vertices[obj.indices[i]];
+        const auto& vb = obj.vertices[obj.indices[i + 1]];
+        const auto& vc = obj.vertices[obj.indices[i + 2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        Vec3 fn = cross(b - a, c - a);
+        for (const auto& p : {a, b, c}) {
+            auto key = std::make_tuple(quant(p.x), quant(p.y), quant(p.z));
+            accum[key] = accum[key] + fn;
+        }
+    }
+    for (auto& v : obj.vertices) {
+        auto key = std::make_tuple(quant(v.x), quant(v.y), quant(v.z));
+        Vec3 n = accum[key].normalized();
+        if (n.length() > 1e-4f) {
+            v.nx = n.x; v.ny = n.y; v.nz = n.z;
+        }
+    }
+}
+
+bool subdivideMesh(SceneObject& obj, int maxTris) {
+    size_t curTris = obj.indices.size() / 3;
+    if (curTris == 0 || curTris * 4 > static_cast<size_t>(maxTris)) return false;
     std::vector<Vertex> newV;
     std::vector<uint32_t> newI;
     newV.reserve(obj.indices.size() * 4);
@@ -506,6 +644,226 @@ void subdivideMesh(SceneObject& obj) {
     }
     obj.vertices = std::move(newV);
     obj.indices = std::move(newI);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+void bevelMesh(SceneObject& obj, float amount) {
+    if (obj.vertices.empty()) return;
+    amount = std::clamp(amount, 0.02f, 0.35f);
+    // Compute mesh centroid & gently chamfer/round sharp outer corners toward centroid
+    Vec3 center{0, 0, 0};
+    for (const auto& v : obj.vertices) center = center + Vec3{v.x, v.y, v.z};
+    center = center * (1.0f / static_cast<float>(obj.vertices.size()));
+
+    // Subdivide once if low-poly enough so bevel produces real chamfered edges
+    if (obj.indices.size() / 3 <= 2400) {
+        subdivideMesh(obj, 12000);
+    }
+    float maxDist = 0.001f;
+    for (const auto& v : obj.vertices) {
+        maxDist = std::max(maxDist, (Vec3{v.x, v.y, v.z} - center).length());
+    }
+    for (auto& v : obj.vertices) {
+        Vec3 d = Vec3{v.x, v.y, v.z} - center;
+        float ratio = d.length() / maxDist;
+        if (ratio > 0.78f) {
+            float pull = (ratio - 0.78f) * amount * 1.4f;
+            Vec3 np = center + d * (1.0f - pull);
+            v.x = np.x; v.y = np.y; v.z = np.z;
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+void loopCutMesh(SceneObject& obj) {
+    // Splits triangles straddling the object's mid-Z plane (true horizontal loop cut!)
+    if (obj.indices.size() / 3 > 10000 || obj.vertices.empty()) return;
+    float minZ = obj.vertices[0].z, maxZ = obj.vertices[0].z;
+    for (const auto& v : obj.vertices) {
+        minZ = std::min(minZ, v.z);
+        maxZ = std::max(maxZ, v.z);
+    }
+    float cutZ = (minZ + maxZ) * 0.5f;
+    std::vector<Vertex> newV;
+    std::vector<uint32_t> newI;
+    newV.reserve(obj.vertices.size() * 2);
+    newI.reserve(obj.indices.size() * 2);
+
+    auto interp = [&](const Vec3& p0, const Vec3& p1) -> Vec3 {
+        float denom = p1.z - p0.z;
+        float t = (std::abs(denom) > 1e-5f) ? std::clamp((cutZ - p0.z) / denom, 0.0f, 1.0f) : 0.5f;
+        return p0 + (p1 - p0) * t;
+    };
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        Vec3 pts[3] = {
+            {obj.vertices[obj.indices[i]].x, obj.vertices[obj.indices[i]].y, obj.vertices[obj.indices[i]].z},
+            {obj.vertices[obj.indices[i+1]].x, obj.vertices[obj.indices[i+1]].y, obj.vertices[obj.indices[i+1]].z},
+            {obj.vertices[obj.indices[i+2]].x, obj.vertices[obj.indices[i+2]].y, obj.vertices[obj.indices[i+2]].z}
+        };
+        int above[3], below[3], nA = 0, nB = 0;
+        for (int k = 0; k < 3; ++k) {
+            if (pts[k].z >= cutZ) above[nA++] = k; else below[nB++] = k;
+        }
+        if (nA == 3 || nB == 3) {
+            addTri(newV, newI, pts[0], pts[1], pts[2]);
+        } else if (nA == 1) {
+            int a = above[0], b = (a + 1) % 3, c = (a + 2) % 3;
+            Vec3 ab = interp(pts[a], pts[b]);
+            Vec3 ac = interp(pts[a], pts[c]);
+            addTri(newV, newI, pts[a], ab, ac);
+            addTri(newV, newI, ab, pts[b], pts[c]);
+            addTri(newV, newI, ab, pts[c], ac);
+        } else {
+            int b = below[0], c = (b + 1) % 3, a = (b + 2) % 3;
+            Vec3 bc = interp(pts[b], pts[c]);
+            Vec3 ba = interp(pts[b], pts[a]);
+            addTri(newV, newI, pts[b], bc, ba);
+            addTri(newV, newI, bc, pts[c], pts[a]);
+            addTri(newV, newI, bc, pts[a], ba);
+        }
+    }
+    obj.vertices = std::move(newV);
+    obj.indices = std::move(newI);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+void smoothMesh(SceneObject& obj, float factor) {
+    if (obj.vertices.empty()) return;
+    factor = std::clamp(factor, 0.05f, 0.65f);
+    struct KeyHash {
+        size_t operator()(const std::tuple<int,int,int>& k) const noexcept {
+            return std::hash<int>{}(std::get<0>(k)) ^ (std::hash<int>{}(std::get<1>(k)) << 1) ^ (std::hash<int>{}(std::get<2>(k)) << 2);
+        }
+    };
+    auto quant = [](float v) { return static_cast<int>(std::round(v * 2000.0f)); };
+    std::unordered_map<std::tuple<int,int,int>, Vec3, KeyHash> sumPos;
+    std::unordered_map<std::tuple<int,int,int>, int, KeyHash> cnt;
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        Vec3 p[3] = {
+            {obj.vertices[obj.indices[i]].x, obj.vertices[obj.indices[i]].y, obj.vertices[obj.indices[i]].z},
+            {obj.vertices[obj.indices[i+1]].x, obj.vertices[obj.indices[i+1]].y, obj.vertices[obj.indices[i+1]].z},
+            {obj.vertices[obj.indices[i+2]].x, obj.vertices[obj.indices[i+2]].y, obj.vertices[obj.indices[i+2]].z}
+        };
+        for (int k = 0; k < 3; ++k) {
+            auto key = std::make_tuple(quant(p[k].x), quant(p[k].y), quant(p[k].z));
+            sumPos[key] = sumPos[key] + p[(k + 1) % 3] + p[(k + 2) % 3];
+            cnt[key] += 2;
+        }
+    }
+    for (auto& v : obj.vertices) {
+        auto key = std::make_tuple(quant(v.x), quant(v.y), quant(v.z));
+        int c = cnt[key];
+        if (c > 0) {
+            Vec3 avg = sumPos[key] * (1.0f / static_cast<float>(c));
+            Vec3 cur{v.x, v.y, v.z};
+            Vec3 np = cur + (avg - cur) * factor;
+            v.x = np.x; v.y = np.y; v.z = np.z;
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+void mergeWeldMesh(SceneObject& obj, float threshold) {
+    if (obj.vertices.empty()) return;
+    float invT = 1.0f / std::max(threshold, 0.005f);
+    for (auto& v : obj.vertices) {
+        v.x = std::round(v.x * invT) / invT;
+        v.y = std::round(v.y * invT) / invT;
+        v.z = std::round(v.z * invT) / invT;
+    }
+    // Remove degenerate triangles created by weld
+    std::vector<uint32_t> cleanI;
+    cleanI.reserve(obj.indices.size());
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        const auto& va = obj.vertices[obj.indices[i]];
+        const auto& vb = obj.vertices[obj.indices[i+1]];
+        const auto& vc = obj.vertices[obj.indices[i+2]];
+        Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z}, c{vc.x, vc.y, vc.z};
+        if (cross(b - a, c - a).length() > 1e-6f) {
+            cleanI.push_back(obj.indices[i]);
+            cleanI.push_back(obj.indices[i+1]);
+            cleanI.push_back(obj.indices[i+2]);
+        }
+    }
+    if (!cleanI.empty()) obj.indices = std::move(cleanI);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+}
+
+// --- PARAMETRIC OBJECT MODIFIERS (Distinct from Edit Mode!) ---
+
+bool applyMirrorModifier(SceneObject& obj, int axis) {
+    size_t curTris = obj.indices.size() / 3;
+    if (curTris == 0 || curTris * 2 > 14000) return false;
+    // Compute offset so mirrored half sits cleanly next to or across origin
+    size_t origIdxCount = obj.indices.size();
+    for (size_t i = 0; i + 2 < origIdxCount; i += 3) {
+        const auto& va = obj.vertices[obj.indices[i]];
+        const auto& vb = obj.vertices[obj.indices[i+1]];
+        const auto& vc = obj.vertices[obj.indices[i+2]];
+        auto mir = [&](const Vertex& v) -> Vec3 {
+            if (axis == 0) return {-v.x, v.y, v.z};
+            if (axis == 1) return {v.x, -v.y, v.z};
+            return {v.x, v.y, -v.z};
+        };
+        // Reverse winding (a, c, b) to keep strictly outward CCW normals after reflection!
+        addTri(obj.vertices, obj.indices, mir(va), mir(vc), mir(vb));
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+bool applyArrayModifier(SceneObject& obj, int axis, int count, float offset) {
+    count = std::clamp(count, 2, 5);
+    size_t curTris = obj.indices.size() / 3;
+    if (curTris == 0 || curTris * static_cast<size_t>(count) > 14000) return false;
+    std::vector<Vertex> baseV = obj.vertices;
+    std::vector<uint32_t> baseI = obj.indices;
+    for (int k = 1; k < count; ++k) {
+        Vec3 shift{0, 0, 0};
+        if (axis == 0) shift.x = offset * static_cast<float>(k);
+        else if (axis == 1) shift.y = offset * static_cast<float>(k);
+        else shift.z = offset * static_cast<float>(k);
+        uint32_t vOff = static_cast<uint32_t>(obj.vertices.size());
+        for (auto v : baseV) {
+            v.x += shift.x; v.y += shift.y; v.z += shift.z;
+            obj.vertices.push_back(v);
+        }
+        for (uint32_t idx : baseI) obj.indices.push_back(idx + vOff);
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+bool applySolidifyModifier(SceneObject& obj, float thickness) {
+    if (obj.vertices.empty()) return false;
+    thickness = std::clamp(thickness, 0.02f, 0.5f);
+    // Outward shell inflation along smoothed vertex normals
+    recomputeSmoothNormals(obj);
+    for (auto& v : obj.vertices) {
+        v.x += v.nx * thickness;
+        v.y += v.ny * thickness;
+        v.z += v.nz * thickness;
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    return true;
+}
+
+void applyDecimateModifier(SceneObject& obj) {
+    // Vertex-grid clustering decimation: reduces heavy meshes cleanly by snapping vertices to coarse grid
+    if (obj.indices.size() / 3 <= 24) return;
+    float minX = obj.vertices[0].x, maxX = minX;
+    float minY = obj.vertices[0].y, maxY = minY;
+    float minZ = obj.vertices[0].z, maxZ = minZ;
+    for (const auto& v : obj.vertices) {
+        minX = std::min(minX, v.x); maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y); maxY = std::max(maxY, v.y);
+        minZ = std::min(minZ, v.z); maxZ = std::max(maxZ, v.z);
+    }
+    float span = std::max({maxX - minX, maxY - minY, maxZ - minZ, 0.2f});
+    mergeWeldMesh(obj, span * 0.085f);
 }
 
 std::string exportSceneToOBJ(const std::vector<SceneObject>& objects) {

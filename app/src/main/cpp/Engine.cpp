@@ -429,9 +429,10 @@ void ForgeEngine::onSurfaceCreated() {
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    objectTextures_.clear();
     initShaders();
     initGrid();
-    LOGI("Forge3D Phase 1.9 (Blender Z-Up) OpenGL ES 3.0 initialized");
+    LOGI("Forge3D Phase 1.10 (Blender Z-Up) OpenGL ES 3.0 initialized");
 }
 
 void ForgeEngine::onSurfaceChanged(int width, int height) {
@@ -440,6 +441,30 @@ void ForgeEngine::onSurfaceChanged(int width, int height) {
     height_ = std::max(1, height);
     glViewport(0, 0, width_, height_);
 }
+
+
+static const char* kImagePlaneVS = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uMVP;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = uMVP * vec4(aPos, 1.0);
+}
+)";
+
+static const char* kImagePlaneFS = R"(#version 300 es
+precision mediump float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform float uAlpha;
+out vec4 fragColor;
+void main() {
+    vec4 tex = texture(uTex, vUv);
+    fragColor = vec4(tex.rgb, tex.a * uAlpha);
+}
+)";
 
 void ForgeEngine::initShaders() {
     meshProgram_ = linkProgram(kMeshVert, kMeshFrag);
@@ -597,6 +622,19 @@ void ForgeEngine::drawBackdrop() {
 
 void ForgeEngine::onDrawFrame() {
     std::lock_guard<std::mutex> lock(mutex_);
+    // Garbage-collect GPU textures for deleted 3D Image Planes on the active GL thread
+    for (auto it = objectTextures_.begin(); it != objectTextures_.end(); ) {
+        bool alive = false;
+        for (const auto& o : objects_) {
+            if (o.id == it->first && o.objectType == 3) { alive = true; break; }
+        }
+        if (!alive) {
+            if (it->second != 0) glDeleteTextures(1, &it->second);
+            it = objectTextures_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (!meshProgram_ || !gridProgram_ || !gizmoProgram_) return;
 
@@ -610,10 +648,14 @@ void ForgeEngine::onDrawFrame() {
         drawGridAndAxes(vp);
     }
 
-    // Pass A: Draw all visible Mesh objects first
+    // Pass A: Draw all visible Mesh objects & 3D Ground Reference Image Planes
     for (const auto& obj : objects_) {
-        if (!obj.visible || obj.objectType != 0) continue;
-        drawObject(obj, vp, camPos, lightDir, !cleanRenderMode_ && obj.id == selectedId_);
+        if (!obj.visible) continue;
+        if (obj.objectType == 0) {
+            drawObject(obj, vp, camPos, lightDir, !cleanRenderMode_ && obj.id == selectedId_);
+        } else if (obj.objectType == 3) {
+            drawImagePlane(obj, vp, !cleanRenderMode_ && obj.id == selectedId_);
+        }
     }
 
     // Pass B: Draw Blender-exact Wireframe Cameras & Wireframe Lights + Light Beams (skipped in cleanRenderMode!)
@@ -748,24 +790,24 @@ void ForgeEngine::drawLightWireframe(const SceneObject& obj, const Mat4& vp, con
 
     float beamAlpha = std::clamp(0.08f + obj.lightIntensity * 0.06f, 0.04f, 0.24f);
     if (obj.lightType == 1) {
-        // Sun Light: parallel directional rays
+        // Sun Light: clean parallel directional rays (no cone)
         std::vector<float> sunRays;
-        float len = 2.4f;
+        float len = 1.9f;
         pushLineSeg(sunRays, pos, pos + aimDir * len);
         for (int k = 0; k < 4; ++k) {
             float a = k * PI * 0.5f;
-            Vec3 off = (bu * std::cos(a) + bv * std::sin(a)) * 0.22f;
-            pushLineSeg(sunRays, pos + off, pos + off + aimDir * (len * 0.72f));
+            Vec3 off = (bu * std::cos(a) + bv * std::sin(a)) * 0.20f;
+            pushLineSeg(sunRays, pos + off, pos + off + aimDir * (len * 0.70f));
         }
-        glLineWidth(1.6f);
-        drawGizmoMesh(sunRays, glowCol, 0.65f, vp, GL_LINES);
-    } else {
-        // Spot (2) or Point (0): translucent volumetric light cone + wireframe beam edges
-        float beamLen = (obj.lightType == 2) ? 3.2f : 1.8f;
-        float coneR = (obj.lightType == 2) ? 1.15f : 0.78f;
+        glLineWidth(1.5f);
+        drawGizmoMesh(sunRays, glowCol, 0.60f, vp, GL_LINES);
+    } else if (obj.lightType == 2) {
+        // Spot Light ONLY: clean subtle downward wireframe cone (-Z)
+        float beamLen = 2.4f;
+        float coneR = 0.85f;
         Vec3 baseCenter = pos + aimDir * beamLen;
         std::vector<float> coneTris, coneWire;
-        const int segs = 20;
+        const int segs = 24;
         for (int i = 0; i < segs; ++i) {
             float a0 = 2.0f * PI * i / segs;
             float a1 = 2.0f * PI * (i + 1) / segs;
@@ -773,13 +815,90 @@ void ForgeEngine::drawLightWireframe(const SceneObject& obj, const Mat4& vp, con
             Vec3 p1 = baseCenter + (bu * std::cos(a1) + bv * std::sin(a1)) * coneR;
             pushTri(coneTris, pos, p0, p1);
             pushLineSeg(coneWire, p0, p1);
-            if (i % 5 == 0) pushLineSeg(coneWire, pos, p0);
+            if (i % 6 == 0) pushLineSeg(coneWire, pos, p0);
         }
         glDepthMask(GL_FALSE);
-        drawGizmoMesh(coneTris, glowCol, beamAlpha, vp, GL_TRIANGLES);
+        drawGizmoMesh(coneTris, glowCol, std::min(beamAlpha, 0.08f), vp, GL_TRIANGLES);
         glLineWidth(1.2f);
-        drawGizmoMesh(coneWire, glowCol, 0.32f, vp, GL_LINES);
+        drawGizmoMesh(coneWire, glowCol, 0.38f, vp, GL_LINES);
         glDepthMask(GL_TRUE);
+    }
+}
+
+void ForgeEngine::drawImagePlane(const SceneObject& obj, const Mat4& vp, bool isSelected) {
+    if (!imagePlaneProgram_ || obj.textureWidth <= 0 || obj.textureHeight <= 0 || obj.textureRgba.empty()) return;
+
+    GLuint texId = 0;
+    auto it = objectTextures_.find(obj.id);
+    if (it == objectTextures_.end() || it->second == 0) {
+        glGenTextures(1, &texId);
+        glBindTexture(GL_TEXTURE_2D, texId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, obj.textureWidth, obj.textureHeight, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, obj.textureRgba.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+        objectTextures_[obj.id] = texId;
+    } else {
+        texId = it->second;
+    }
+
+    float hw = obj.planeHalfW;
+    float hh = obj.planeHalfH;
+    float verts[6 * 5] = {
+        -hw, -hh, 0.0f,  0.0f, 1.0f,
+         hw, -hh, 0.0f,  1.0f, 1.0f,
+         hw,  hh, 0.0f,  1.0f, 0.0f,
+        -hw, -hh, 0.0f,  0.0f, 1.0f,
+         hw,  hh, 0.0f,  1.0f, 0.0f,
+        -hw,  hh, 0.0f,  0.0f, 0.0f
+    };
+
+    Mat4 model = obj.getModelMatrix();
+    Mat4 mvp = vp * model;
+
+    GLuint vao, vbo;
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(imagePlaneProgram_);
+    glUniformMatrix4fv(glGetUniformLocation(imagePlaneProgram_, "uMVP"), 1, GL_FALSE, mvp.m);
+    glUniform1f(glGetUniformLocation(imagePlaneProgram_, "uAlpha"), obj.alpha);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texId);
+    glUniform1i(glGetUniformLocation(imagePlaneProgram_, "uTex"), 0);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glDeleteBuffers(1, &vbo);
+    glDeleteVertexArrays(1, &vao);
+    glEnable(GL_CULL_FACE);
+
+    if (isSelected) {
+        Vec3 c0 = model.transformPoint({-hw, -hh, 0.004f});
+        Vec3 c1 = model.transformPoint({ hw, -hh, 0.004f});
+        Vec3 c2 = model.transformPoint({ hw,  hh, 0.004f});
+        Vec3 c3 = model.transformPoint({-hw,  hh, 0.004f});
+        std::vector<float> border;
+        pushLineSeg(border, c0, c1);
+        pushLineSeg(border, c1, c2);
+        pushLineSeg(border, c2, c3);
+        pushLineSeg(border, c3, c0);
+        glLineWidth(2.6f);
+        drawGizmoMesh(border, {0.98f, 0.54f, 0.08f}, 1.0f, vp, GL_LINES);
     }
 }
 
@@ -993,14 +1112,24 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
             buildCone(vz, o + d * shaftEnd, o + d * (shaftEnd + headLen), headR);
         }
     } else if (activeTool_ == 2) {
-        float rad = s * 0.78f;
-        float tubeR = s * 0.019f;
-        bool rShowX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.16f);
-        bool rShowY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.16f);
-        bool rShowZ = (activeAxis_ == 2) || (activeAxis_ == -1 && std::abs(camDir.z) >= 0.16f);
-        if (rShowX) buildCurvedRotateArc(vx, o, {0, sy, 0}, {0, 0, sz}, rad, tubeR);
-        if (rShowY) buildCurvedRotateArc(vy, o, {sx, 0, 0}, {0, 0, sz}, rad, tubeR);
-        if (rShowZ) buildCurvedRotateArc(vz, o, {sx, 0, 0}, {0, sy, 0}, rad, tubeR);
+        float rad = s * 0.88f;
+        const int ringSegs = 48;
+        auto drawRing3D = [&](const Vec3& u, const Vec3& v, const Vec3& col, bool isActive) {
+            std::vector<float> pts;
+            pts.reserve(ringSegs * 3);
+            for (int i = 0; i < ringSegs; ++i) {
+                float a = 2.0f * PI * i / ringSegs;
+                Vec3 pt = o + (u * std::cos(a) + v * std::sin(a)) * rad;
+                pts.insert(pts.end(), {pt.x, pt.y, pt.z});
+            }
+            glLineWidth(isActive ? 5.0f : 3.2f);
+            drawGizmoMesh(pts, col, isActive ? 1.0f : 0.90f, vp, GL_LINE_LOOP);
+        };
+        if (activeAxis_ == -1 || activeAxis_ == 0) drawRing3D({0, 1, 0}, {0, 0, 1}, colX, activeAxis_ == 0);
+        if (activeAxis_ == -1 || activeAxis_ == 1) drawRing3D({1, 0, 0}, {0, 0, 1}, colY, activeAxis_ == 1);
+        if (activeAxis_ == -1 || activeAxis_ == 2) drawRing3D({1, 0, 0}, {0, 1, 0}, colZ, activeAxis_ == 2);
+        glEnable(GL_DEPTH_TEST);
+        return;
     } else if (activeTool_ == 3) {
         float cubeH = s * 0.072f;
         if (showX) {
@@ -1070,22 +1199,17 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
             if (d < bestDist) { bestDist = d; hit = i; }
         }
     } else if (activeTool_ == 2) {
-        float rad = s * 0.78f;
-        bool arcHidden[3] = {
-            std::abs(camDir.x) < 0.16f,
-            std::abs(camDir.y) < 0.16f,
-            std::abs(camDir.z) < 0.16f
-        };
-        Vec3 us[3] = {{0, sy, 0}, {sx, 0, 0}, {sx, 0, 0}};
-        Vec3 vs[3] = {{0, 0, sz}, {0, 0, sz}, {0, sy, 0}};
+        float rad = s * 0.88f;
+        Vec3 us[3] = {{0, 1, 0}, {1, 0, 0}, {1, 0, 0}};
+        Vec3 vs[3] = {{0, 0, 1}, {0, 0, 1}, {0, 1, 0}};
+        const int segs = 36;
         for (int axis = 0; axis < 3; ++axis) {
-            if (arcHidden[axis]) continue;
-            for (int k = 0; k < 6; ++k) {
-                float d0 = deg2rad(18.0f + 54.0f * k / 6.0f);
-                float d1 = deg2rad(18.0f + 54.0f * (k + 1) / 6.0f);
-                Vec3 a = projectToScreen(o + (us[axis] * std::cos(d0) + vs[axis] * std::sin(d0)) * rad, vp);
-                Vec3 b = projectToScreen(o + (us[axis] * std::cos(d1) + vs[axis] * std::sin(d1)) * rad, vp);
-                float dist = distPointToSegment(normX, normY, a.x, a.y, b.x, b.y);
+            for (int k = 0; k < segs; ++k) {
+                float a0 = 2.0f * PI * k / segs;
+                float a1 = 2.0f * PI * (k + 1) / segs;
+                Vec3 p0 = projectToScreen(o + (us[axis] * std::cos(a0) + vs[axis] * std::sin(a0)) * rad, vp);
+                Vec3 p1 = projectToScreen(o + (us[axis] * std::cos(a1) + vs[axis] * std::sin(a1)) * rad, vp);
+                float dist = distPointToSegment(normX, normY, p0.x, p0.y, p1.x, p1.y);
                 if (dist < bestDist) { bestDist = dist; hit = axis; }
             }
         }
@@ -1310,7 +1434,7 @@ bool ForgeEngine::redo() {
 static const char* kPrimitiveNames[22] = {
     "Cube", "Sphere", "Cylinder", "Cone", "Plane", "Torus", "Pyramid", "Capsule",
     "Circle2D", "Triangle2D", "Ring2D", "Star2D", "Arch2D", "Hexagon2D",
-    "ToyCar", "PineTree", "CozyHouse", "Rocket", "Chair", "Human",
+    "ToyCar", "PineTree", "CozyHouse", "Rocket", "Chair", "Humanoid Robot",
     "Camera", "Light"
 };
 
@@ -1528,9 +1652,102 @@ void ForgeEngine::applyInset(float factor) {
     if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); insetTopFace(*sel, factor); }
 }
 
-void ForgeEngine::applySubdivide() {
+int ForgeEngine::addImagePlane(const uint8_t* rgba, int imgW, int imgH, const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); subdivideMesh(*sel); }
+    if (!rgba || imgW <= 0 || imgH <= 0) return -1;
+    pushUndoSnapshot();
+    std::vector<uint8_t> data(rgba, rgba + (static_cast<size_t>(imgW) * imgH * 4));
+    SceneObject obj = createImagePlane(nextId_++, name.empty() ? "Ref Image" : name, imgW, imgH, data);
+    selectedId_ = obj.id;
+    objects_.push_back(std::move(obj));
+    return selectedId_;
+}
+
+void ForgeEngine::setSmoothShading(bool smooth) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        sel->smoothShading = smooth;
+        if (smooth) recomputeSmoothNormals(*sel);
+        else recomputeFlatNormals(*sel);
+    }
+}
+
+bool ForgeEngine::applySubdivide() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        if (sel->indices.size() / 3 * 4 > 12000) return false;
+        pushUndoSnapshot();
+        return subdivideMesh(*sel, 12000);
+    }
+    return false;
+}
+
+void ForgeEngine::applyBevel(float amount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        bevelMesh(*sel, amount);
+    }
+}
+
+void ForgeEngine::applyLoopCut() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        loopCutMesh(*sel);
+    }
+}
+
+void ForgeEngine::applySmoothMesh(float factor) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        smoothMesh(*sel, factor);
+    }
+}
+
+void ForgeEngine::applyMergeWeld(float threshold) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        mergeWeldMesh(*sel, threshold);
+    }
+}
+
+bool ForgeEngine::applyMirrorModifier(int axis) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        return forge::applyMirrorModifier(*sel, axis);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyArrayModifier(int axis, int count, float offset) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        return forge::applyArrayModifier(*sel, axis, count, offset);
+    }
+    return false;
+}
+
+bool ForgeEngine::applySolidifyModifier(float thickness) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        return forge::applySolidifyModifier(*sel, thickness);
+    }
+    return false;
+}
+
+void ForgeEngine::applyDecimateModifier() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+        pushUndoSnapshot();
+        forge::applyDecimateModifier(*sel);
+    }
 }
 
 void ForgeEngine::setAppMode(int mode) { std::lock_guard<std::mutex> l(mutex_); appMode_ = mode; }
@@ -1573,7 +1790,7 @@ std::string ForgeEngine::getSceneStateJson() {
            << ",\"rough\":" << o.roughness
            << ",\"metal\":" << o.metallic
            << ",\"emit\":" << o.emission
-           << ",\"alpha\":" << o.alpha
+           << ",\"alpha\":" << o.alpha << ",\"smooth\":" << (o.smoothShading ? "true" : "false")
            << ",\"ltype\":" << o.lightType
            << ",\"lint\":" << o.lightIntensity
            << ",\"fov\":" << o.cameraFov

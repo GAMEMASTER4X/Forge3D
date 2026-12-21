@@ -5,7 +5,7 @@ import org.json.JSONObject
 data class SceneObjectInfo(
     val id: Int,
     val name: String,
-    val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light
+    val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane
     val visible: Boolean,
     val px: Float, val py: Float, val pz: Float,
     val rx: Float, val ry: Float, val rz: Float,
@@ -15,7 +15,8 @@ data class SceneObjectInfo(
     val metallic: Float = 0.05f,
     val emission: Float = 0.0f,
     val alpha: Float = 1.0f,
-    val lightType: Int = 2,
+    val smoothShading: Boolean = false,
+    val lightType: Int = 0,
     val lightIntensity: Float = 1.4f,
     val cameraFov: Float = 48.0f,
     val tris: Int
@@ -66,6 +67,7 @@ object NativeEngine {
 
     external fun resetScene(starterType: Int)
     external fun addPrimitive(type: Int): Int
+    external fun addImagePlane(rgba: ByteArray, width: Int, height: Int, name: String): Int
     external fun importOBJ(objText: String, name: String): Int
     external fun importSTL(data: ByteArray, name: String): Int
     external fun loadF3D(jsonText: String): Boolean
@@ -84,12 +86,24 @@ object NativeEngine {
     )
     external fun setSelectedColor(r: Float, g: Float, b: Float)
     external fun setSelectedMaterial(roughness: Float, metallic: Float, emission: Float, alpha: Float)
+    external fun setSmoothShading(smooth: Boolean)
     external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
     external fun setCameraFov(id: Int, fov: Float)
 
+    // Edit Mode Mesh Tools (Distinct from Modifiers)
     external fun applyExtrude(distance: Float)
     external fun applyInset(factor: Float)
-    external fun applySubdivide()
+    external fun applySubdivide(): Boolean
+    external fun applyBevel(amount: Float)
+    external fun applyLoopCut()
+    external fun applySmoothMesh(factor: Float)
+    external fun applyMergeWeld(threshold: Float)
+
+    // Parametric Object Modifiers (Distinct from Edit Mode)
+    external fun applyMirrorModifier(axis: Int): Boolean
+    external fun applyArrayModifier(axis: Int, count: Int, offset: Float): Boolean
+    external fun applySolidifyModifier(thickness: Float): Boolean
+    external fun applyDecimateModifier()
 
     external fun setAppMode(mode: Int)
     external fun setEditSubMode(subMode: Int)
@@ -136,7 +150,8 @@ object NativeEngine {
                             metallic = o.optDouble("metal", 0.05).toFloat(),
                             emission = o.optDouble("emit", 0.0).toFloat(),
                             alpha = o.optDouble("alpha", 1.0).toFloat(),
-                            lightType = o.optInt("ltype", 2),
+                            smoothShading = o.optBoolean("smooth", false),
+                            lightType = o.optInt("ltype", 0),
                             lightIntensity = o.optDouble("lint", 1.4).toFloat(),
                             cameraFov = o.optDouble("fov", 48.0).toFloat(),
                             tris = o.getInt("tris")

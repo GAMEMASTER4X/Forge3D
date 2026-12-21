@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -102,6 +100,7 @@ private fun buildPreviewMesh(typeId: Int): List<Tri3D> {
     val red = Color(0xFFD9534F)
     val wood = Color(0xFFA6784B)
     val dark = Color(0xFF4B5563)
+    val cyan = Color(0xFF38BDF8)
 
     when (typeId) {
         0 -> addBox3D(tris, 0f, 0f, 0f, 0.58f, 0.58f, 0.58f, clay)
@@ -187,13 +186,15 @@ private fun buildPreviewMesh(typeId: Int): List<Tri3D> {
             val ring = (0 until 6).map { i -> val a = (2 * PI * i / 6).toFloat(); Pair(0.78f * cos(a), 0.78f * sin(a)) }
             addSlabFan3D(tris, ring, 0.08f, accent)
         }
-        14 -> { // Toy Car
-            addBox3D(tris, 0f, 0f, -0.10f, 0.46f, 0.76f, 0.16f, red)
-            addBox3D(tris, 0f, -0.05f, 0.18f, 0.38f, 0.38f, 0.14f, clay)
-            addCyl3D(tris, -0.46f, 0.42f, -0.22f, 0.18f, 0.18f, 0.12f, 10, dark, 0)
-            addCyl3D(tris, 0.46f, 0.42f, -0.22f, 0.18f, 0.18f, 0.12f, 10, dark, 0)
-            addCyl3D(tris, -0.46f, -0.42f, -0.22f, 0.18f, 0.18f, 0.12f, 10, dark, 0)
-            addCyl3D(tris, 0.46f, -0.42f, -0.22f, 0.18f, 0.18f, 0.12f, 10, dark, 0)
+        14 -> { // Phase 1.10: Sleek Aerodynamic Sports Car
+            addBox3D(tris, 0f, 0f, -0.14f, 0.44f, 0.80f, 0.13f, red)
+            addBox3D(tris, 0f, 0.52f, -0.06f, 0.38f, 0.24f, 0.08f, red) // front hood
+            addBox3D(tris, 0f, -0.08f, 0.10f, 0.34f, 0.36f, 0.13f, cyan) // sleek canopy
+            addBox3D(tris, 0f, -0.70f, 0.08f, 0.42f, 0.07f, 0.04f, dark) // rear spoiler
+            addCyl3D(tris, -0.44f, 0.44f, -0.22f, 0.19f, 0.19f, 0.13f, 10, dark, 0)
+            addCyl3D(tris, 0.44f, 0.44f, -0.22f, 0.19f, 0.19f, 0.13f, 10, dark, 0)
+            addCyl3D(tris, -0.44f, -0.44f, -0.22f, 0.19f, 0.19f, 0.13f, 10, dark, 0)
+            addCyl3D(tris, 0.44f, -0.44f, -0.22f, 0.19f, 0.19f, 0.13f, 10, dark, 0)
         }
         15 -> { // Pine Tree
             addCyl3D(tris, 0f, 0f, -0.52f, 0.13f, 0.11f, 0.44f, 8, wood)
@@ -201,9 +202,13 @@ private fun buildPreviewMesh(typeId: Int): List<Tri3D> {
             addCyl3D(tris, 0f, 0f, 0.24f, 0.44f, 0.05f, 0.46f, 8, green)
             addCyl3D(tris, 0f, 0f, 0.56f, 0.30f, 0f, 0.42f, 8, green)
         }
-        16 -> { // Cozy House
-            addBox3D(tris, 0f, 0f, -0.22f, 0.54f, 0.46f, 0.36f, clay)
-            val rx = 0.62f; val ry = 0.54f; val z0 = 0.14f; val zp = 0.66f
+        16 -> { // Phase 1.10: Modern Suburban House with porch & chimney
+            addBox3D(tris, 0f, 0f, -0.22f, 0.54f, 0.46f, 0.34f, clay)
+            addBox3D(tris, 0f, -0.48f, -0.34f, 0.15f, 0.06f, 0.20f, wood) // front door
+            addBox3D(tris, -0.30f, -0.47f, -0.16f, 0.10f, 0.04f, 0.10f, cyan) // window
+            addBox3D(tris, 0.30f, -0.47f, -0.16f, 0.10f, 0.04f, 0.10f, cyan) // window
+            addBox3D(tris, 0.30f, 0.16f, 0.48f, 0.08f, 0.08f, 0.22f, dark) // chimney
+            val rx = 0.64f; val ry = 0.56f; val z0 = 0.12f; val zp = 0.62f
             tris.add(Tri3D(P3(-rx, -ry, z0), P3(rx, -ry, z0), P3(rx, 0f, zp), accent))
             tris.add(Tri3D(P3(-rx, -ry, z0), P3(rx, 0f, zp), P3(-rx, 0f, zp), accent))
             tris.add(Tri3D(P3(rx, ry, z0), P3(-rx, ry, z0), P3(-rx, 0f, zp), accent))
@@ -225,13 +230,17 @@ private fun buildPreviewMesh(typeId: Int): List<Tri3D> {
             addBox3D(tris, 0.34f, 0.34f, -0.34f, 0.05f, 0.05f, 0.26f, wood)
             addBox3D(tris, 0f, 0.36f, 0.36f, 0.42f, 0.05f, 0.36f, wood)
         }
-        19 -> { // Low-Poly Human
-            addBox3D(tris, 0f, 0f, 0.62f, 0.16f, 0.16f, 0.16f, clay)
-            addBox3D(tris, 0f, 0f, 0.18f, 0.24f, 0.13f, 0.26f, accent)
-            addBox3D(tris, -0.34f, 0f, 0.16f, 0.08f, 0.08f, 0.26f, clay)
-            addBox3D(tris, 0.34f, 0f, 0.16f, 0.08f, 0.08f, 0.26f, clay)
-            addBox3D(tris, -0.12f, 0f, -0.40f, 0.09f, 0.09f, 0.32f, dark)
-            addBox3D(tris, 0.12f, 0f, -0.40f, 0.09f, 0.09f, 0.32f, dark)
+        19 -> { // Phase 1.10: Articulated Humanoid Robot (Helmet + Visor + Joints + Hands)
+            addBox3D(tris, 0f, 0f, 0.64f, 0.16f, 0.15f, 0.15f, clay)   // helmet
+            addBox3D(tris, 0f, -0.14f, 0.65f, 0.13f, 0.03f, 0.05f, cyan) // glowing visor
+            addBox3D(tris, 0f, 0f, 0.24f, 0.25f, 0.14f, 0.20f, accent) // armored chest
+            addBox3D(tris, 0f, 0f, -0.02f, 0.16f, 0.11f, 0.10f, dark)  // waist core
+            addBox3D(tris, -0.34f, 0f, 0.36f, 0.09f, 0.09f, 0.09f, dark) // L shoulder
+            addBox3D(tris, 0.34f, 0f, 0.36f, 0.09f, 0.09f, 0.09f, dark)  // R shoulder
+            addBox3D(tris, -0.36f, 0f, 0.08f, 0.07f, 0.07f, 0.22f, clay) // L arm
+            addBox3D(tris, 0.36f, 0f, 0.08f, 0.07f, 0.07f, 0.22f, clay)  // R arm
+            addBox3D(tris, -0.13f, 0f, -0.40f, 0.09f, 0.09f, 0.30f, dark) // L leg
+            addBox3D(tris, 0.13f, 0f, -0.40f, 0.09f, 0.09f, 0.30f, dark)  // R leg
         }
         else -> addBox3D(tris, 0f, 0f, 0f, 0.55f, 0.55f, 0.55f, clay)
     }
@@ -254,7 +263,6 @@ fun AssetPreview3D(
         val cy = h * 0.52f
         val scale = minOf(w, h) * 0.42f
 
-        // Special Blender-exact wireframe renders for Camera (20) and Light (21)
         if (typeId == 20) {
             drawBlenderCameraPreview(w, h)
             return@Canvas
@@ -264,7 +272,6 @@ fun AssetPreview3D(
             return@Canvas
         }
 
-        // Isometric Z-Up camera projection (matches Forge3D Blender viewport angle!)
         val yaw = -0.75f
         val pitch = 0.48f
         val cyw = cos(yaw); val syw = sin(yaw)
@@ -282,11 +289,9 @@ fun AssetPreview3D(
         val lightDir = norm3(P3(0.55f, -0.65f, 0.85f))
         val mesh = buildPreviewMesh(typeId)
 
-        // Painter's algorithm depth sort + back-face culling + studio lighting
         val projected = mesh.mapNotNull { t ->
             val a = rot(t.a); val b = rot(t.b); val c = rot(t.c)
             val n = norm3(cross3(b - a, c - a))
-            // Camera looks along +Y in rotated view space, so front-facing has n.y < 0
             if (n.y > 0.05f) return@mapNotNull null
             val depth = (a.y + b.y + c.y) / 3f
             val diff = dot3(n, lightDir).coerceIn(0f, 1f)
@@ -324,7 +329,6 @@ private fun DrawScope.drawBlenderCameraPreview(w: Float, h: Float) {
     val br = Offset(w * 0.84f, h * 0.72f)
     val bl = Offset(w * 0.60f, h * 0.64f)
 
-    // Wireframe frustum pyramid
     drawLine(orange, apex, tl, st.width, StrokeCap.Round)
     drawLine(orange, apex, tr, st.width, StrokeCap.Round)
     drawLine(orange, apex, br, st.width, StrokeCap.Round)
@@ -334,7 +338,6 @@ private fun DrawScope.drawBlenderCameraPreview(w: Float, h: Float) {
     }
     drawPath(frame, orange.copy(alpha = 0.15f))
     drawPath(frame, orange, style = st)
-    // Solid Upward Triangle Marker
     val tri = Path().apply {
         moveTo(w * 0.65f, h * 0.25f)
         lineTo(w * 0.79f, h * 0.29f)
@@ -344,29 +347,16 @@ private fun DrawScope.drawBlenderCameraPreview(w: Float, h: Float) {
     drawPath(tri, orange)
 }
 
+// Phase 1.10: Clean Blender Point Light Preview (Glowing dot + 2 concentric rings + ground drop line, NO cone!)
 private fun DrawScope.drawBlenderLightPreview(w: Float, h: Float) {
     val gold = Color(0xFFFFD866)
     val orange = ForgeColors.BlenderOrange
-    val center = Offset(w * 0.50f, h * 0.34f)
-    // Translucent volumetric beam cone downward
-    val beam = Path().apply {
-        moveTo(center.x, center.y)
-        lineTo(w * 0.22f, h * 0.88f)
-        lineTo(w * 0.78f, h * 0.88f)
-        close()
-    }
-    drawPath(
-        beam,
-        brush = Brush.verticalGradient(
-            listOf(gold.copy(alpha = 0.42f), gold.copy(alpha = 0.04f)),
-            startY = center.y,
-            endY = h * 0.90f
-        )
-    )
-    // Ground drop line
-    drawLine(orange.copy(alpha = 0.55f), center, Offset(center.x, h * 0.86f), w * 0.03f, StrokeCap.Round)
+    val center = Offset(w * 0.50f, h * 0.38f)
+    // Vertical ground drop-line + tiny ground cross
+    drawLine(orange.copy(alpha = 0.65f), center, Offset(center.x, h * 0.84f), w * 0.032f, StrokeCap.Round)
+    drawLine(orange.copy(alpha = 0.55f), Offset(center.x - w * 0.08f, h * 0.84f), Offset(center.x + w * 0.08f, h * 0.84f), w * 0.03f, StrokeCap.Round)
     // Concentric wireframe rings + glowing center dot
-    drawCircle(orange.copy(alpha = 0.55f), radius = w * 0.24f, center = center, style = Stroke(w * 0.035f))
-    drawCircle(orange, radius = w * 0.15f, center = center, style = Stroke(w * 0.045f))
-    drawCircle(gold, radius = w * 0.08f, center = center)
+    drawCircle(orange.copy(alpha = 0.45f), radius = w * 0.26f, center = center, style = Stroke(w * 0.032f))
+    drawCircle(orange, radius = w * 0.16f, center = center, style = Stroke(w * 0.045f))
+    drawCircle(gold, radius = w * 0.085f, center = center)
 }

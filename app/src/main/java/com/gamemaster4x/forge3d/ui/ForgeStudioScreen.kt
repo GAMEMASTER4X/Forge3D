@@ -1,13 +1,20 @@
 package com.gamemaster4x.forge3d.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,11 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -56,17 +64,44 @@ import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
 import kotlinx.coroutines.delay
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, CAMERAS_WINDOW }
 private enum class RightWindow { NONE, OBJECT, MODIFIERS, MATERIAL, LIGHT, LAYERS }
+
+private data class PbrPreset(
+    val label: String,
+    val rough: Float,
+    val metal: Float,
+    val emit: Float,
+    val alpha: Float,
+    val r: Float? = null,
+    val g: Float? = null,
+    val b: Float? = null
+)
+
+private val kPbrPresets = listOf(
+    PbrPreset("Clay", 0.72f, 0.0f, 0.0f, 1.0f),
+    PbrPreset("Plastic", 0.28f, 0.02f, 0.0f, 1.0f),
+    PbrPreset("Wood", 0.65f, 0.0f, 0.0f, 1.0f, 0.62f, 0.43f, 0.25f),
+    PbrPreset("Metal", 0.24f, 0.88f, 0.0f, 1.0f, 0.76f, 0.79f, 0.84f),
+    PbrPreset("Gold", 0.20f, 0.96f, 0.0f, 1.0f, 0.96f, 0.76f, 0.26f),
+    PbrPreset("Chrome", 0.08f, 1.0f, 0.0f, 1.0f, 0.90f, 0.93f, 0.97f),
+    PbrPreset("Glass", 0.08f, 0.10f, 0.0f, 0.40f, 0.74f, 0.90f, 0.98f),
+    PbrPreset("Neon", 0.20f, 0.0f, 1.0f, 1.0f, 0.22f, 0.88f, 0.98f)
+)
+
+private val kMaterialSwatches = listOf(
+    Color(0xFFBAC4D2), Color(0xFFFFFFFF), Color(0xFF6B7280), Color(0xFF1F242D), Color(0xFFE8862B), Color(0xFFE53935),
+    Color(0xFFF59E0B), Color(0xFFFACC15), Color(0xFF4ADE80), Color(0xFF10B981), Color(0xFF38BDF8), Color(0xFF3B82F6),
+    Color(0xFF6366F1), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFFA6784B), Color(0xFF991B1B), Color(0xFF0F766E)
+)
+
+private val kLightSwatches = listOf(
+    Color(0xFFFFF4DC), Color(0xFFFFFFFF), Color(0xFFFFB74D), Color(0xFFFF6E40),
+    Color(0xFF64B5F6), Color(0xFF4DD0E1), Color(0xFFBA68C8), Color(0xFF81C784)
+)
 
 @Composable
 private fun Modifier.blockViewportTouch(): Modifier = this.clickable(
@@ -79,9 +114,7 @@ private fun Modifier.blockViewportTouch(): Modifier = this.clickable(
 fun ForgeStudioScreen(
     projectName: String,
     sceneVersion: Int,
-    referenceBitmap: Bitmap?,
-    onClearReferenceImage: () -> Unit,
-    onRequestPickReferenceImage: () -> Unit,
+    onRequestImportImagePlane: () -> Unit,
     onBackHome: (Bitmap?) -> Unit,
     onRenameProject: (String) -> Unit,
     onSaveLocalNow: (Bitmap?) -> Unit,
@@ -90,8 +123,10 @@ fun ForgeStudioScreen(
     onRequestSaveRenderPng: (Bitmap) -> Unit,
     onRequestImportFile: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var viewportRef by remember { mutableStateOf<ForgeViewport?>(null) }
     var snapshot by remember { mutableStateOf(NativeEngine.fetchSnapshot()) }
+
     var appMode by remember { mutableIntStateOf(0) }        // 0=Object, 1=Edit
     var editSubMode by remember { mutableIntStateOf(0) }    // 0=Vertex, 1=Edge, 2=Face
     var activeTool by remember { mutableIntStateOf(1) }     // 0=Select, 1=Move, 2=Rotate, 3=Scale
@@ -103,310 +138,243 @@ fun ForgeStudioScreen(
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
     var libraryTab by remember { mutableStateOf(AssetCategory.SHAPES_3D) }
 
-    // Reference Board state
-    var showRefBoard by remember { mutableStateOf(true) }
-    var refBoardTranslucent by remember { mutableStateOf(false) }
-    var refBoardLarge by remember { mutableStateOf(false) }
+    // Modifier UI parameters (kept local & responsive)
+    var mirrorAxis by remember { mutableIntStateOf(0) }      // 0=X, 1=Y, 2=Z
+    var arrayAxis by remember { mutableIntStateOf(0) }       // 0=X, 1=Y, 2=Z
+    var arrayCount by remember { mutableIntStateOf(3) }
+    var arrayOffset by remember { mutableFloatStateOf(1.4f) }
+    var solidifyThickness by remember { mutableFloatStateOf(0.14f) }
 
-    // Outliner inline rename state (for ANY object)
+    // Status Toast Banner
+    var toastMsg by remember { mutableStateOf<String?>(null) }
+    var toastIsWarning by remember { mutableStateOf(false) }
+
+    // Outliner inline rename state
     var renamingObjectId by remember { mutableIntStateOf(-1) }
     var renamingObjectText by remember { mutableStateOf("") }
 
-    // Custom Forge3D Floating Mini Numpad with Cursor Editing
+    // Floating Mini Numpad
     var editingAxis by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var editingText by remember { mutableStateOf("") }
     var editingCursor by remember { mutableIntStateOf(0) }
     var editingFresh by remember { mutableStateOf(true) }
 
-    // Edit-mode contextual bottom pill state
-    var activeParamTool by remember { mutableStateOf<String?>(null) }
-    var paramValue by remember { mutableFloatStateOf(0.35f) }
-    var statusToast by remember { mutableStateOf<String?>(null) }
+    fun showToast(msg: String, warning: Boolean = false) {
+        toastMsg = msg
+        toastIsWarning = warning
+        scope.launch {
+            delay(2300)
+            if (toastMsg == msg) toastMsg = null
+        }
+    }
 
     fun refresh() {
-        snapshot = NativeEngine.fetchSnapshot()
+        val snap = NativeEngine.fetchSnapshot()
+        snapshot = snap
+        isOrtho = snap.isOrtho
+        snapEnabled = snap.snapEnabled
     }
 
     LaunchedEffect(sceneVersion) {
         refresh()
     }
 
-    LaunchedEffect(referenceBitmap) {
-        if (referenceBitmap != null) showRefBoard = true
-    }
-
-    fun closeAllFloatingPanels() {
-        if (activePopup != ActivePopup.NONE) activePopup = ActivePopup.NONE
-        if (rightWindow != RightWindow.NONE) rightWindow = RightWindow.NONE
-        if (editingAxis != null) editingAxis = null
-        renamingObjectId = -1
-    }
-
-    fun openNumberInput(modeIdx: Int, axisIdx: Int) {
-        val sel = snapshot.selectedObject ?: return
-        val modeName = when (modeIdx) { 0 -> "Move"; 1 -> "Rotate"; else -> "Scale" }
-        val axisName = when (axisIdx) { 0 -> "X"; 1 -> "Y"; else -> "Z" }
-        val curVal = when (modeIdx) {
-            0 -> when (axisIdx) { 0 -> sel.px; 1 -> sel.py; else -> sel.pz }
-            1 -> when (axisIdx) { 0 -> sel.rx; 1 -> sel.ry; else -> sel.rz }
-            else -> when (axisIdx) { 0 -> sel.sx; 1 -> sel.sy; else -> sel.sz }
-        }
-        val formatted = String.format(Locale.US, "%.2f", curVal)
-        editingAxis = Triple("$modeName $axisName", modeIdx, axisIdx)
-        editingText = formatted
-        editingCursor = formatted.length
-        editingFresh = true
-    }
-
-    fun applyTransformValue(modeIdx: Int, axisIdx: Int, newVal: Float) {
-        val sel = snapshot.selectedObject ?: return
-        var px = sel.px; var py = sel.py; var pz = sel.pz
-        var rx = sel.rx; var ry = sel.ry; var rz = sel.rz
-        var sx = sel.sx; var sy = sel.sy; var sz = sel.sz
-        when (modeIdx) {
-            0 -> when (axisIdx) { 0 -> px = newVal; 1 -> py = newVal; else -> pz = newVal }
-            1 -> when (axisIdx) { 0 -> rx = newVal; 1 -> ry = newVal; else -> rz = newVal }
-            else -> when (axisIdx) {
-                0 -> sx = newVal.coerceAtLeast(0.05f)
-                1 -> sy = newVal.coerceAtLeast(0.05f)
-                else -> sz = newVal.coerceAtLeast(0.05f)
+    fun triggerCleanRenderPng() {
+        val vp = viewportRef ?: return
+        NativeEngine.setCleanRenderMode(true)
+        vp.requestRender()
+        vp.captureFrame { bmp ->
+            NativeEngine.setCleanRenderMode(false)
+            vp.requestRender()
+            if (bmp != null) {
+                onRequestSaveRenderPng(bmp)
+            } else {
+                showToast("Render capture failed — try again", true)
             }
         }
-        NativeEngine.setTransform(px, py, pz, rx, ry, rz, sx, sy, sz)
-        refresh()
-        onSaveLocalNow(null)
     }
 
-    LaunchedEffect(statusToast) {
-        if (statusToast != null) {
-            delay(1800)
-            statusToast = null
-        }
-    }
+    val sel = snapshot.selectedObject
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ForgeColors.BgCharcoal)
-    ) {
-        // 1. Full-Screen C++ OpenGL ES 3.0 Viewport (Blender Z-Up)
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF18191D))) {
+        // 1. Live OpenGL ES 3.0 3D Viewport
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                ForgeViewport(
-                    context = ctx,
-                    onSceneMutated = {
-                        refresh()
-                        onSaveLocalNow(null)
-                    },
-                    onViewportTouchDown = { closeAllFloatingPanels() }
-                ).also { viewportRef = it }
-            }
+                ForgeViewport(ctx) { refresh() }.also { viewportRef = it }
+            },
+            modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle Camera Viewfinder Frame when looking through a Scene Camera
-        val activeCam = snapshot.activeCamera
-        if (activeCam != null) {
-            CameraViewfinderOverlay(
-                cameraName = activeCam.name,
-                cameraCount = snapshot.cameras.size,
-                onSwitchCameras = { activePopup = ActivePopup.CAMERAS_WINDOW },
-                onExitCameraView = {
-                    NativeEngine.setActiveCameraView(-1)
-                    refresh()
-                    statusToast = "Exited Camera View"
-                }
-            )
-        }
-
-        // Reference Board Floating Card (Pin reference image while modeling)
-        if (referenceBitmap != null && showRefBoard) {
-            ReferenceBoardCard(
-                bitmap = referenceBitmap,
-                translucent = refBoardTranslucent,
-                large = refBoardLarge,
-                onToggleOpacity = { refBoardTranslucent = !refBoardTranslucent },
-                onToggleSize = { refBoardLarge = !refBoardLarge },
-                onPickNew = onRequestPickReferenceImage,
-                onClose = { showRefBoard = false },
-                onClear = {
-                    showRefBoard = false
-                    onClearReferenceImage()
-                },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 64.dp, top = 58.dp)
-            )
-        }
-
-        // 2. Slim Compact Floating Top Bar (Zero Collision with Top-Right XYZ Capsule)
+        // 2. Top-Left Studio Bar (Home, Project, Object|Edit, Undo/Redo, +Add, Export, Render PNG)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 10.dp, top = 10.dp)
+                .padding(start = 10.dp, top = 8.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(ForgeColors.PanelDark)
+                .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                 .blockViewportTouch()
-                .padding(horizontal = 7.dp, vertical = 5.dp),
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Back to Home Projects Screen (auto-captures live thumbnail!)
+            // Back to Projects Home
             Box(
                 modifier = Modifier
-                    .size(27.dp)
+                    .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF23252C))
                     .clickable {
                         val vp = viewportRef
                         if (vp != null) {
-                            vp.captureFrame(cleanRender = false) { bmp ->
-                                onBackHome(bmp)
-                            }
+                            vp.captureFrame { bmp -> onBackHome(bmp) }
                         } else {
                             onBackHome(null)
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                ForgeIcon(ForgeIconType.ARROW_LEFT, ForgeColors.TextPrimary, 14.dp)
+                ForgeIcon(ForgeIconType.ARROW_LEFT, ForgeColors.TextPrimary, 16.dp)
             }
 
-            // Ultra-Compact Project Name Pill (~4 chars + "..." + Settings gear)
+            // Project Pill
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (activePopup == ActivePopup.PROJECT_SETTINGS) ForgeColors.OrangeSoft else Color(0xFF1A1B1F))
-                    .border(
-                        1.dp,
-                        if (activePopup == ActivePopup.PROJECT_SETTINGS) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
-                        RoundedCornerShape(9.dp)
-                    )
-                    .clickable {
-                        activePopup = if (activePopup == ActivePopup.PROJECT_SETTINGS) ActivePopup.NONE else ActivePopup.PROJECT_SETTINGS
-                    }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF202229))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                    .clickable { activePopup = ActivePopup.PROJECT_SETTINGS }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Image(
                     painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
-                    contentDescription = "Project",
-                    modifier = Modifier.size(17.dp).clip(CircleShape)
+                    contentDescription = "Forge3D",
+                    modifier = Modifier.size(18.dp).clip(CircleShape)
                 )
                 Text(
-                    text = projectName,
+                    projectName,
                     color = ForgeColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 52.dp)
+                    modifier = Modifier.widthIn(max = 78.dp)
                 )
-                ForgeIcon(ForgeIconType.SETTINGS, ForgeColors.TextSecondary, 12.dp)
+                ForgeIcon(ForgeIconType.SETTINGS, ForgeColors.TextSecondary, 13.dp)
             }
 
-            VerticalDividerDot()
-
-            // Object | Edit Mode Switch
+            // Object / Edit Mode Switch
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF1A1B1E))
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF191B20))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
                     .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 listOf("Object", "Edit").forEachIndexed { idx, label ->
-                    val sel = appMode == idx
+                    val active = appMode == idx
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) ForgeColors.OrangeSoft else Color.Transparent)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) ForgeColors.OrangeSoft else Color.Transparent)
                             .clickable {
                                 appMode = idx
                                 NativeEngine.setAppMode(idx)
-                                if (idx == 0) activeParamTool = null
+                                viewportRef?.requestRender()
                                 refresh()
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             label,
-                            color = if (sel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                            color = if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
                             fontSize = 11.sp,
-                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                         )
                     }
                 }
             }
 
-            // Edit Sub-Mode (Vertex / Edge / Face) when in Edit Mode
-            if (appMode == 1) {
+            // Edit Sub-Mode (Vertex / Edge / Face) — animates smoothly when Edit Mode active
+            AnimatedVisibility(
+                visible = appMode == 1,
+                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.9f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.9f)
+            ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFF1A1B1E))
-                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF191B20))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    val subIcons = listOf(ForgeIconType.VERTEX, ForgeIconType.EDGE, ForgeIconType.FACE)
-                    subIcons.forEachIndexed { idx, ic ->
-                        val sel = editSubMode == idx
+                    listOf(ForgeIconType.VERTEX, ForgeIconType.EDGE, ForgeIconType.FACE).forEachIndexed { idx, ico ->
+                        val active = editSubMode == idx
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (sel) ForgeColors.OrangeSoft else Color.Transparent)
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) ForgeColors.OrangeSoft else Color.Transparent)
                                 .clickable {
                                     editSubMode = idx
                                     NativeEngine.setEditSubMode(idx)
-                                    refresh()
+                                    viewportRef?.requestRender()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            ForgeIcon(ic, if (sel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
+                            ForgeIcon(ico, if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 15.dp)
                         }
                     }
                 }
             }
 
-            VerticalDividerDot()
-
             // Undo / Redo
-            IconButtonSmall(
-                icon = ForgeIconType.UNDO,
-                enabled = snapshot.canUndo,
-                onClick = {
-                    if (NativeEngine.undo()) {
-                        refresh()
-                        onSaveLocalNow(null)
-                        statusToast = "Undo"
-                    }
-                }
-            )
-            IconButtonSmall(
-                icon = ForgeIconType.REDO,
-                enabled = snapshot.canRedo,
-                onClick = {
-                    if (NativeEngine.redo()) {
-                        refresh()
-                        onSaveLocalNow(null)
-                        statusToast = "Redo"
-                    }
-                }
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .clickable(enabled = snapshot.canUndo) {
+                        if (NativeEngine.undo()) {
+                            viewportRef?.requestRender()
+                            refresh()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ForgeIcon(
+                    ForgeIconType.UNDO,
+                    if (snapshot.canUndo) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
+                    15.dp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .clickable(enabled = snapshot.canRedo) {
+                        if (NativeEngine.redo()) {
+                            viewportRef?.requestRender()
+                            refresh()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ForgeIcon(
+                    ForgeIconType.REDO,
+                    if (snapshot.canRedo) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
+                    15.dp
+                )
+            }
 
-            VerticalDividerDot()
-
-            // + Add Library Button
+            // + Add Button
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (activePopup == ActivePopup.ADD_LIBRARY) ForgeColors.BlenderOrange else Color(0xFF252830))
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF23262E))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
                     .clickable {
                         activePopup = if (activePopup == ActivePopup.ADD_LIBRARY) ActivePopup.NONE else ActivePopup.ADD_LIBRARY
                     }
@@ -414,17 +382,17 @@ fun ForgeStudioScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                ForgeIcon(ForgeIconType.ADD, if (activePopup == ActivePopup.ADD_LIBRARY) Color.White else ForgeColors.TextPrimary, 13.dp)
-                Text("Add", color = if (activePopup == ActivePopup.ADD_LIBRARY) Color.White else ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                ForgeIcon(ForgeIconType.ADD, ForgeColors.BlenderOrange, 13.dp)
+                Text("Add", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            // Export .OBJ Button
+            // Export Button
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color(0xFF252830))
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
-                    .clickable { onRequestExportObj() }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF23262E))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                    .clickable { activePopup = ActivePopup.PROJECT_SETTINGS }
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -432,794 +400,860 @@ fun ForgeStudioScreen(
                 ForgeIcon(ForgeIconType.EXPORT, ForgeColors.TextPrimary, 13.dp)
                 Text("Export", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
+
+            // Phase 1.10: 1-Tap Clean Render PNG moved to Top Bar (zero bottom-left clutter!)
+            Box(
+                modifier = Modifier
+                    .size(29.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ForgeColors.OrangeSoft)
+                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                    .clickable { triggerCleanRenderPng() },
+                contentAlignment = Alignment.Center
+            ) {
+                ForgeIcon(ForgeIconType.RENDER_IMAGE, ForgeColors.BlenderOrange, 15.dp)
+            }
         }
 
-        // 3. Top-Right Axis & View Capsule (True Blender Z-Up Presets + Reference Board toggle)
+        // 3. Top-Right Viewport Controls Capsule (Z-Up X/Y/Z + Focus + Persp/Ortho + Snap + 3D Image Plane)
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 10.dp, top = 10.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(ForgeColors.PanelDark)
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
+                .padding(end = 10.dp, top = 8.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                 .blockViewportTouch()
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Exact Z-Up Mapping: X=Right(2), Y=Front(3), Z=Top(1)
-            AxisCircleBadge("X", ForgeColors.AxisRed) {
+            // Exact Blender Z-Up Axis Presets: X=2 (Right), Y=3 (Front), Z=1 (Top)
+            AxisDotButton("X", ForgeColors.AxisRed) {
                 NativeEngine.setCameraPreset(2)
-                statusToast = "Right View (+X)"
+                viewportRef?.requestRender()
             }
-            AxisCircleBadge("Y", ForgeColors.AxisGreen) {
+            AxisDotButton("Y", ForgeColors.AxisGreen) {
                 NativeEngine.setCameraPreset(3)
-                statusToast = "Front View (+Y)"
+                viewportRef?.requestRender()
             }
-            AxisCircleBadge("Z", ForgeColors.AxisBlue) {
+            AxisDotButton("Z", ForgeColors.AxisBlue) {
                 NativeEngine.setCameraPreset(1)
-                statusToast = "Top View (+Z)"
+                viewportRef?.requestRender()
             }
 
-            // Reset Camera View
-            CircleIconButton(
-                icon = ForgeIconType.CAMERA_RESET,
-                active = false,
-                onClick = {
-                    NativeEngine.setCameraPreset(0)
-                    statusToast = "Reset Viewport"
-                }
-            )
-            // Perspective / Ortho toggle
-            CircleIconButton(
-                icon = ForgeIconType.PERSP_ORTHO,
-                active = isOrtho,
-                onClick = {
-                    isOrtho = !isOrtho
-                    NativeEngine.setOrtho(isOrtho)
-                    refresh()
-                    statusToast = if (isOrtho) "Orthographic" else "Perspective"
-                }
-            )
-            // Grid Snap toggle
-            CircleIconButton(
-                icon = ForgeIconType.SNAP_MAGNET,
-                active = snapEnabled,
-                onClick = {
-                    snapEnabled = !snapEnabled
-                    NativeEngine.setSnapEnabled(snapEnabled)
-                    refresh()
-                    statusToast = if (snapEnabled) "Snap ON (0.25m)" else "Snap OFF"
-                }
-            )
-            // Reference Board Toggle / Pick Image
-            CircleIconButton(
-                icon = ForgeIconType.IMAGE_REF,
-                active = referenceBitmap != null && showRefBoard,
-                onClick = {
-                    if (referenceBitmap == null) {
-                        onRequestPickReferenceImage()
-                    } else {
-                        showRefBoard = !showRefBoard
-                    }
-                }
-            )
+            // Focus Selected
+            SmallTopIconBtn(ForgeIconType.FOCUS_TARGET, active = false) {
+                NativeEngine.focusSelected()
+                viewportRef?.requestRender()
+            }
+            // Persp / Ortho
+            SmallTopIconBtn(ForgeIconType.PERSP_ORTHO, active = isOrtho) {
+                val next = !isOrtho
+                isOrtho = next
+                NativeEngine.setOrtho(next)
+                viewportRef?.requestRender()
+                refresh()
+            }
+            // Grid Snap
+            SmallTopIconBtn(ForgeIconType.SNAP_MAGNET, active = snapEnabled) {
+                val next = !snapEnabled
+                snapEnabled = next
+                NativeEngine.setSnapEnabled(next)
+                refresh()
+            }
+            // Phase 1.10: Import 3D Reference Image Plane directly onto XY Ground Grid
+            SmallTopIconBtn(ForgeIconType.IMAGE_REF, active = sel?.type == 3) {
+                onRequestImportImagePlane()
+            }
         }
 
-        // 4. Left Floating Transform / Edit Toolbar
-        Column(
+        // 4. Left Vertical Tool Shelf (Object Mode vs Dedicated Edit Mode — ZERO duplication with Modifiers!)
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 10.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(ForgeColors.PanelDark)
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(15.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                 .blockViewportTouch()
-                .padding(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(5.dp)
         ) {
-            if (appMode == 0) {
-                val tools = listOf(
-                    0 to ForgeIconType.SELECT,
-                    1 to ForgeIconType.MOVE,
-                    2 to ForgeIconType.ROTATE,
-                    3 to ForgeIconType.SCALE
-                )
-                tools.forEach { (id, ic) ->
-                    val sel = activeTool == id
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) ForgeColors.BlenderOrange else Color.Transparent)
-                            .clickable {
-                                activeTool = id
-                                NativeEngine.setActiveTool(id)
-                                if (id in 1..3) transformTab = id - 1
-                                refresh()
-                            },
-                        contentAlignment = Alignment.Center
+            AnimatedContent(
+                targetState = appMode,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 6 }) togetherWith
+                        (fadeOut(tween(130)) + slideOutVertically(tween(130)) { -it / 6 })
+                },
+                label = "LeftToolShelfMode"
+            ) { mode ->
+                if (mode == 0) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        ForgeIcon(ic, if (sel) Color.White else ForgeColors.TextPrimary, 19.dp)
+                        val objTools = listOf(
+                            0 to ForgeIconType.SELECT,
+                            1 to ForgeIconType.MOVE,
+                            2 to ForgeIconType.ROTATE,
+                            3 to ForgeIconType.SCALE
+                        )
+                        objTools.forEach { (id, ico) ->
+                            val active = activeTool == id
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                    .clickable {
+                                        activeTool = id
+                                        NativeEngine.setActiveTool(id)
+                                        viewportRef?.requestRender()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ForgeIcon(ico, if (active) Color.White else ForgeColors.TextSecondary, 18.dp)
+                            }
+                        }
                     }
-                }
-            } else {
-                // Edit Mode Direct Mesh Tools
-                val editTools = listOf(
-                    Triple("Extrude", ForgeIconType.EXTRUDE) {
-                        activeParamTool = "Extrude"; paramValue = 0.35f
-                    },
-                    Triple("Inset", ForgeIconType.INSET) {
-                        activeParamTool = "Inset"; paramValue = 0.25f
-                    },
-                    Triple("Subdivide", ForgeIconType.SUBDIVIDE) {
-                        NativeEngine.applySubdivide()
-                        refresh()
-                        onSaveLocalNow(null)
-                        statusToast = "Subdivided Mesh"
-                    },
-                    Triple("Duplicate", ForgeIconType.DUPLICATE) {
-                        NativeEngine.duplicateSelected()
-                        refresh()
-                        onSaveLocalNow(null)
-                        statusToast = "Duplicated"
-                    }
-                )
-                editTools.forEach { (name, ic, action) ->
-                    val sel = activeParamTool == name
-                    Box(
+                } else {
+                    // Dedicated Edit Mode Mesh Tools (7 real mesh operations, zero overlap with Modifiers!)
+                    Column(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) ForgeColors.BlenderOrange else Color.Transparent)
-                            .clickable { action() },
-                        contentAlignment = Alignment.Center
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        ForgeIcon(ic, if (sel) Color.White else ForgeColors.TextPrimary, 19.dp)
+                        EditShelfButton(ForgeIconType.EXTRUDE, "Extrude") {
+                            NativeEngine.applyExtrude(0.35f)
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Extrude applied")
+                        }
+                        EditShelfButton(ForgeIconType.INSET, "Inset") {
+                            NativeEngine.applyInset(0.25f)
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Inset applied")
+                        }
+                        EditShelfButton(ForgeIconType.BEVEL, "Bevel") {
+                            NativeEngine.applyBevel(0.18f)
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Bevel applied")
+                        }
+                        EditShelfButton(ForgeIconType.LOOP_CUT, "Loop Cut") {
+                            NativeEngine.applyLoopCut()
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Loop Cut added")
+                        }
+                        EditShelfButton(ForgeIconType.SUBDIVIDE, "Subdivide") {
+                            val ok = NativeEngine.applySubdivide()
+                            viewportRef?.requestRender()
+                            refresh()
+                            if (ok) {
+                                showToast("Subdivided cleanly")
+                            } else {
+                                showToast("Max 12,000 tris limit — anti-lag cap!", warning = true)
+                            }
+                        }
+                        EditShelfButton(ForgeIconType.SMOOTH, "Smooth") {
+                            NativeEngine.applySmoothMesh(0.38f)
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Mesh smoothed")
+                        }
+                        EditShelfButton(ForgeIconType.MERGE, "Weld") {
+                            NativeEngine.applyMergeWeld(0.06f)
+                            viewportRef?.requestRender()
+                            refresh()
+                            showToast("Nearby vertices welded")
+                        }
                     }
                 }
             }
         }
 
-        // 5. Right Icon Rail (Object, Modifiers, Material, Lighting, Layers)
+        // 5. Right Vertical Inspector Rail (Object, Modifiers, Material, Light, Layers)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 10.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(ForgeColors.PanelDark)
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(15.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                 .blockViewportTouch()
                 .padding(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val railItems = listOf(
+            val tabs = listOf(
                 RightWindow.OBJECT to ForgeIconType.OBJECT_PROPS,
                 RightWindow.MODIFIERS to ForgeIconType.WRENCH,
                 RightWindow.MATERIAL to ForgeIconType.SHADED,
                 RightWindow.LIGHT to ForgeIconType.LIGHTBULB,
                 RightWindow.LAYERS to ForgeIconType.LAYERS
             )
-            railItems.forEach { (win, ic) ->
-                val sel = rightWindow == win
+            tabs.forEach { (win, ico) ->
+                val open = rightWindow == win
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) ForgeColors.OrangeSoft else Color.Transparent)
+                        .background(if (open) ForgeColors.OrangeSoft else Color.Transparent)
                         .border(
                             1.dp,
-                            if (sel) ForgeColors.BlenderOrange else Color.Transparent,
+                            if (open) ForgeColors.BlenderOrange else Color.Transparent,
                             RoundedCornerShape(10.dp)
                         )
                         .clickable {
-                            rightWindow = if (rightWindow == win) RightWindow.NONE else win
-                            activePopup = ActivePopup.NONE
+                            rightWindow = if (open) RightWindow.NONE else win
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    ForgeIcon(ic, if (sel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 19.dp)
+                    ForgeIcon(ico, if (open) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 18.dp)
                 }
             }
         }
 
-        // 6. Bottom-Left Shading Bar + Camera View + 1-Tap Render PNG
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ForgeColors.PanelDark)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
-                    .blockViewportTouch()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                val modes = listOf(
-                    0 to ForgeIconType.WIREFRAME,
-                    1 to ForgeIconType.SOLID,
-                    2 to ForgeIconType.SHADED,
-                    3 to ForgeIconType.MATCAP
-                )
-                modes.forEach { (m, ic) ->
-                    val sel = shadingMode == m
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (sel) ForgeColors.OrangeSoft else Color.Transparent)
-                            .clickable {
-                                shadingMode = m
-                                NativeEngine.setShadingMode(m)
-                                refresh()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ForgeIcon(ic, if (sel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 16.dp)
-                    }
-                }
-            }
-
-            // Camera View / Cameras Window Button
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (activeCam != null || activePopup == ActivePopup.CAMERAS_WINDOW) ForgeColors.OrangeSoft else ForgeColors.PanelDark)
-                    .border(
-                        1.dp,
-                        if (activeCam != null || activePopup == ActivePopup.CAMERAS_WINDOW) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
-                        RoundedCornerShape(12.dp)
-                    )
-                    .clickable {
-                        activePopup = if (activePopup == ActivePopup.CAMERAS_WINDOW) ActivePopup.NONE else ActivePopup.CAMERAS_WINDOW
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                ForgeIcon(
-                    ForgeIconType.CAMERA_VIEW,
-                    if (activeCam != null || activePopup == ActivePopup.CAMERAS_WINDOW) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
-                    17.dp
-                )
-            }
-
-            // 1-Tap Clean Render PNG Button
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ForgeColors.PanelDark)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
-                    .clickable {
-                        val vp = viewportRef
-                        if (vp != null) {
-                            statusToast = "Rendering clean PNG..."
-                            vp.captureFrame(cleanRender = true) { bmp ->
-                                if (bmp != null) {
-                                    onRequestSaveRenderPng(bmp)
-                                } else {
-                                    statusToast = "Render capture failed"
-                                }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                ForgeIcon(ForgeIconType.RENDER_IMAGE, ForgeColors.BlenderOrange, 17.dp)
-            }
-        }
-
-        // 7. Bottom-Center Contextual Edit-Mode Parameter Pill ONLY (Redundant XYZ Pill Removed!)
-        if (appMode == 1 && activeParamTool != null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ForgeColors.PanelElevated)
-                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                    .blockViewportTouch()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    activeParamTool ?: "",
-                    color = ForgeColors.BlenderOrange,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0xFF262932))
-                        .clickable { paramValue = (paramValue - 0.05f).coerceAtLeast(0.05f) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("−", color = ForgeColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    String.format(Locale.US, "%.2f", paramValue),
-                    color = ForgeColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0xFF262932))
-                        .clickable { paramValue = (paramValue + 0.05f).coerceAtMost(2.0f) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("+", color = ForgeColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ForgeColors.BlenderOrange)
-                        .clickable {
-                            when (activeParamTool) {
-                                "Extrude" -> NativeEngine.applyExtrude(paramValue)
-                                "Inset" -> NativeEngine.applyInset(paramValue)
-                            }
-                            refresh()
-                            onSaveLocalNow(null)
-                            statusToast = "Applied $activeParamTool"
-                            activeParamTool = null
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text("Apply", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-                ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 14.dp, Modifier.clickable { activeParamTool = null })
-            }
-        }
-
-        // 8. Bottom-Right Stats Strip (Z-Up Studio Info)
-        Text(
-            text = "Z-Up | ${if (isOrtho) "Ortho" else "Persp"} | Tris: ${snapshot.totalTris}",
-            color = ForgeColors.TextSecondary.copy(alpha = 0.8f),
-            fontSize = 10.5.sp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 10.dp)
-        )
-
-        // 9. Right Floating Inspector Window (Object / Modifiers / Material / Lighting / Layers)
+        // 6. Floating Animated Right Inspector Drawer
         AnimatedVisibility(
             visible = rightWindow != RightWindow.NONE,
-            enter = fadeIn() + scaleIn(initialScale = 0.95f),
-            exit = fadeOut() + scaleOut(targetScale = 0.95f),
+            enter = fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 4 },
+            exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 62.dp, top = 56.dp, bottom = 44.dp)
+                .padding(end = 62.dp)
         ) {
             Column(
                 modifier = Modifier
                     .width(248.dp)
                     .heightIn(max = 290.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(ForgeColors.PanelElevated)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ForgeColors.PanelElevated.copy(alpha = 0.96f))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                     .blockViewportTouch()
-                    .padding(12.dp),
+                    .padding(11.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (rightWindow) {
                     RightWindow.OBJECT -> {
-                        val sel = snapshot.selectedObject
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    sel?.name ?: "No Selection",
-                                    color = ForgeColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (sel != null) {
-                                    val badge = when (sel.type) { 1 -> "CAM"; 2 -> "LIGHT"; else -> "MESH" }
-                                    Text(
-                                        badge,
-                                        color = ForgeColors.BlenderOrange,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(ForgeColors.OrangeSoft)
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { rightWindow = RightWindow.NONE })
+                        val title = when (sel?.type) {
+                            1 -> "Camera: ${sel.name}"
+                            2 -> "Light: ${sel.name}"
+                            3 -> "Image: ${sel.name}"
+                            else -> "Object: ${sel?.name ?: "None"}"
                         }
+                        PanelHeader(title) { rightWindow = RightWindow.NONE }
 
-                        if (sel != null) {
+                        if (sel == null) {
+                            Text("Tap any object in the 3D viewport to inspect.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                        } else {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Pos | Rot | Scl Tabs
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(Color(0xFF18191D))
-                                        .padding(2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    listOf("Pos", "Rot", "Scl").forEachIndexed { idx, t ->
-                                        val active = transformTab == idx
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(7.dp))
-                                                .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
-                                                .clickable { transformTab = idx }
-                                                .padding(vertical = 4.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(t, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-
-                                val vals = when (transformTab) {
-                                    0 -> Triple(sel.px, sel.py, sel.pz)
-                                    1 -> Triple(sel.rx, sel.ry, sel.rz)
-                                    else -> Triple(sel.sx, sel.sy, sel.sz)
-                                }
-                                val step = when (transformTab) { 0 -> 0.25f; 1 -> 15f; else -> 0.25f }
-                                val unit = when (transformTab) { 0 -> "m"; 1 -> "°"; else -> "×" }
-
-                                TransformStepperRow("X", ForgeColors.AxisRed, vals.first, unit,
-                                    onMinus = { applyTransformValue(transformTab, 0, vals.first - step) },
-                                    onPlus = { applyTransformValue(transformTab, 0, vals.first + step) },
-                                    onTapValue = { openNumberInput(transformTab, 0) }
-                                )
-                                TransformStepperRow("Y", ForgeColors.AxisGreen, vals.second, unit,
-                                    onMinus = { applyTransformValue(transformTab, 1, vals.second - step) },
-                                    onPlus = { applyTransformValue(transformTab, 1, vals.second + step) },
-                                    onTapValue = { openNumberInput(transformTab, 1) }
-                                )
-                                TransformStepperRow("Z", ForgeColors.AxisBlue, vals.third, unit,
-                                    onMinus = { applyTransformValue(transformTab, 2, vals.third - step) },
-                                    onPlus = { applyTransformValue(transformTab, 2, vals.third + step) },
-                                    onTapValue = { openNumberInput(transformTab, 2) }
-                                )
-
-                                // SMART CONTEXT PANEL: Camera Properties
+                                // Smart Context Controls per Object Type
                                 if (sel.type == 1) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF1B1D23))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
-                                            .padding(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Camera FOV", color = ForgeColors.TextSecondary, fontSize = 10.5.sp)
-                                            Text("${sel.cameraFov.toInt()}°", color = ForgeColors.BlenderOrange, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Slider(
-                                            value = sel.cameraFov,
-                                            onValueChange = {
-                                                NativeEngine.setCameraFov(sel.id, it)
-                                                refresh()
-                                            },
-                                            onValueChangeFinished = { onSaveLocalNow(null) },
-                                            valueRange = 20f..110f,
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = ForgeColors.BlenderOrange,
-                                                activeTrackColor = ForgeColors.BlenderOrange
-                                            ),
-                                            modifier = Modifier.height(22.dp)
-                                        )
-                                        val isViewing = snapshot.activeCameraId == sel.id
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isViewing) Color(0xFF2B2E38) else ForgeColors.BlenderOrange)
-                                                .clickable {
-                                                    NativeEngine.setActiveCameraView(if (isViewing) -1 else sel.id)
-                                                    refresh()
-                                                }
-                                                .padding(vertical = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                if (isViewing) "Exit Camera View" else "Look Through Camera",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // SMART CONTEXT PANEL: Light Properties
-                                if (sel.type == 2) {
-                                    LightContextEditor(
-                                        light = sel,
-                                        onUpdate = { lType, lInt, r, g, b ->
-                                            NativeEngine.setObjectLightProps(sel.id, lType, lInt, r, g, b)
-                                            refresh()
-                                        },
-                                        onFinished = { onSaveLocalNow(null) }
-                                    )
-                                }
-
-                                // Focus + Reset Origin Row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                    val looking = snapshot.activeCameraId == sel.id
                                     Row(
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF252831))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                            .background(if (looking) ForgeColors.BlenderOrange else ForgeColors.OrangeSoft)
                                             .clickable {
-                                                NativeEngine.focusSelected()
-                                                statusToast = "Focused ${sel.name}"
+                                                NativeEngine.setActiveCameraView(if (looking) -1 else sel.id)
+                                                viewportRef?.requestRender()
+                                                refresh()
                                             }
                                             .padding(vertical = 6.dp),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        ForgeIcon(ForgeIconType.FOCUS_TARGET, ForgeColors.BlenderOrange, 13.dp)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Focus", color = ForgeColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (looking) "Exit Camera View" else "Look Through Camera",
+                                            color = if (looking) Color.White else ForgeColors.BlenderOrange,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    LabeledSlider("Lens FOV", sel.cameraFov, 20f..90f, "${sel.cameraFov.toInt()}°") { fov ->
+                                        NativeEngine.setCameraFov(sel.id, fov)
+                                        viewportRef?.requestRender()
+                                        refresh()
+                                    }
+                                } else if (sel.type == 2) {
+                                    // Light Type Selector (Point = clean, no cone; Sun = rays; Spot = subtle cone)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf("Point", "Sun", "Spot").forEachIndexed { idx, lbl ->
+                                            val active = sel.lightType == idx
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(if (active) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                                                    .clickable {
+                                                        NativeEngine.setObjectLightProps(sel.id, idx, sel.lightIntensity, sel.cr, sel.cg, sel.cb)
+                                                        viewportRef?.requestRender()
+                                                        refresh()
+                                                    }
+                                                    .padding(vertical = 5.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                    LabeledSlider("Power", sel.lightIntensity, 0.2f..4.0f, String.format(Locale.US, "%.1fx", sel.lightIntensity)) { power ->
+                                        NativeEngine.setObjectLightProps(sel.id, sel.lightType, power, sel.cr, sel.cg, sel.cb)
+                                        viewportRef?.requestRender()
+                                        refresh()
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        kLightSwatches.forEach { col ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(col)
+                                                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                                    .clickable {
+                                                        NativeEngine.setObjectLightProps(sel.id, sel.lightType, sel.lightIntensity, col.red, col.green, col.blue)
+                                                        viewportRef?.requestRender()
+                                                        refresh()
+                                                    }
+                                            )
+                                        }
+                                    }
+                                } else if (sel.type == 3) {
+                                    // Phase 1.10: 3D Ground Reference Image Plane Controls
+                                    LabeledSlider("Opacity", sel.alpha, 0.1f..1.0f, "${(sel.alpha * 100).toInt()}%") { a ->
+                                        NativeEngine.setSelectedMaterial(sel.roughness, sel.metallic, sel.emission, a)
+                                        viewportRef?.requestRender()
+                                        refresh()
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(ForgeColors.OrangeSoft)
+                                                .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    NativeEngine.setTransform(sel.px, sel.py, maxOf(sel.pz, 1.0f), 90f, 0f, sel.rz, sel.sx, sel.sy, sel.sz)
+                                                    viewportRef?.requestRender()
+                                                    refresh()
+                                                    showToast("Standing upright (90°)")
+                                                }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Stand 90°", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF23252C))
+                                                .clickable {
+                                                    NativeEngine.setTransform(sel.px, sel.py, 0.015f, 0f, 0f, 0f, sel.sx, sel.sy, sel.sz)
+                                                    viewportRef?.requestRender()
+                                                    refresh()
+                                                    showToast("Laid flat on XY grid")
+                                                }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Lay Flat", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+
+                                // Pos / Rot / Scl Tabs
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF191B20))
+                                        .padding(2.dp)
+                                ) {
+                                    listOf("Pos", "Rot", "Scl").forEachIndexed { idx, lbl ->
+                                        val active = transformTab == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                                .clickable { transformTab = idx }
+                                                .padding(vertical = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+
+                                val vals = when (transformTab) {
+                                    0 -> listOf(sel.px, sel.py, sel.pz)
+                                    1 -> listOf(sel.rx, sel.ry, sel.rz)
+                                    else -> listOf(sel.sx, sel.sy, sel.sz)
+                                }
+                                val step = when (transformTab) { 0 -> 0.25f; 1 -> 15f; else -> 0.1f }
+                                val axisLabels = listOf("X" to ForgeColors.AxisRed, "Y" to ForgeColors.AxisGreen, "Z" to ForgeColors.AxisBlue)
+
+                                axisLabels.forEachIndexed { axisIdx, (axisName, axisCol) ->
+                                    val v = vals[axisIdx]
+                                    TransformAxisRow(
+                                        axisLabel = axisName,
+                                        axisColor = axisCol,
+                                        value = v,
+                                        onDelta = { delta ->
+                                            val nv = if (transformTab == 2) (v + delta).coerceAtLeast(0.05f) else v + delta
+                                            applySingleTransformAxis(sel, transformTab, axisIdx, nv)
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                        },
+                                        onTapValue = {
+                                            val modeTitle = when (transformTab) { 0 -> "Pos"; 1 -> "Rot"; else -> "Scl" }
+                                            editingAxis = Triple("$modeTitle $axisName", transformTab, axisIdx)
+                                            editingText = String.format(Locale.US, "%.2f", v)
+                                            editingCursor = editingText.length
+                                            editingFresh = true
+                                        },
+                                        step = step
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF252830))
+                                        .clickable {
+                                            NativeEngine.resetSelectedOrigin()
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                            showToast("Transform reset to origin")
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Reset Origin", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+
+                    // Phase 1.10: REAL Parametric Modifiers (100% distinct from Edit Mode!)
+                    RightWindow.MODIFIERS -> {
+                        PanelHeader("Modifiers") { rightWindow = RightWindow.NONE }
+                        if (sel == null || sel.type != 0) {
+                            Text("Select a 3D mesh to apply parametric modifiers.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                        } else {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // 1. Mirror Modifier
+                                ModifierCard(ForgeIconType.MIRROR, "Mirror") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf("X", "Y", "Z").forEachIndexed { idx, lbl ->
+                                            val active = mirrorAxis == idx
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
+                                                    .clickable { mirrorAxis = idx }
+                                                    .padding(vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(ForgeColors.OrangeSoft)
+                                                .clickable {
+                                                    val ok = NativeEngine.applyMirrorModifier(mirrorAxis)
+                                                    viewportRef?.requestRender()
+                                                    refresh()
+                                                    val ax = listOf("X", "Y", "Z")[mirrorAxis]
+                                                    if (ok) showToast("Mirror $ax applied") else showToast("Poly limit reached (12k tris)", true)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("Apply", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+
+                                // 2. Array Modifier
+                                ModifierCard(ForgeIconType.ARRAY, "Array") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf("X", "Y", "Z").forEachIndexed { idx, lbl ->
+                                            val active = arrayAxis == idx
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
+                                                    .clickable { arrayAxis = idx }
+                                                    .padding(vertical = 3.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        Text("×$arrayCount", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0xFF1B1D23))
+                                                .clickable { if (arrayCount > 2) arrayCount-- },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("-", color = ForgeColors.TextPrimary, fontSize = 11.sp) }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0xFF1B1D23))
+                                                .clickable { if (arrayCount < 5) arrayCount++ },
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("+", color = ForgeColors.TextPrimary, fontSize = 11.sp) }
+                                    }
+                                    LabeledSlider("Gap", arrayOffset, 0.5f..3.0f, String.format(Locale.US, "%.1fm", arrayOffset)) {
+                                        arrayOffset = it
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ForgeColors.OrangeSoft)
+                                            .clickable {
+                                                val ok = NativeEngine.applyArrayModifier(arrayAxis, arrayCount, arrayOffset)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                                if (ok) showToast("Array ×$arrayCount applied") else showToast("Poly limit reached (12k tris)", true)
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Apply Array", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                // 3. Solidify Modifier
+                                ModifierCard(ForgeIconType.SOLIDIFY, "Solidify") {
+                                    LabeledSlider("Thick", solidifyThickness, 0.04f..0.45f, String.format(Locale.US, "%.2fm", solidifyThickness)) {
+                                        solidifyThickness = it
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ForgeColors.OrangeSoft)
+                                            .clickable {
+                                                val ok = NativeEngine.applySolidifyModifier(solidifyThickness)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                                if (ok) showToast("Solidify shell added") else showToast("Poly limit reached (12k tris)", true)
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Apply Solidify", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                // 4. Smooth / Flat Normals + Decimate Optimize
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel.smoothShading) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                                            .clickable {
+                                                val next = !sel.smoothShading
+                                                NativeEngine.setSmoothShading(next)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                                showToast(if (next) "Smooth Shading ON" else "Flat Shading ON")
+                                            }
+                                            .padding(vertical = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            if (sel.smoothShading) "Smooth: ON" else "Shade Smooth",
+                                            color = if (sel.smoothShading) Color.White else ForgeColors.TextPrimary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF252831))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF23252C))
                                             .clickable {
-                                                NativeEngine.resetSelectedOrigin()
+                                                NativeEngine.applyDecimateModifier()
+                                                viewportRef?.requestRender()
                                                 refresh()
-                                                onSaveLocalNow(null)
-                                                statusToast = "Reset Origin"
+                                                showToast("Decimate reduced polygons")
                                             }
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = 7.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("Reset Origin", color = ForgeColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                                        Text("Decimate", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
-                        } else {
-                            Text("Tap any object in viewport to inspect.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
                         }
                     }
 
-                    RightWindow.MODIFIERS -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Mesh & Modifiers", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { rightWindow = RightWindow.NONE })
-                        }
-                        Column(
-                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ModifierActionRow("Subdivide Surface", "Smoothly split faces (4×)", ForgeIconType.SUBDIVIDE) {
-                                NativeEngine.applySubdivide()
-                                refresh()
-                                onSaveLocalNow(null)
-                                statusToast = "Subdivided"
-                            }
-                            ModifierActionRow("Extrude Faces", "Pull faces outward +0.35m", ForgeIconType.EXTRUDE) {
-                                NativeEngine.applyExtrude(0.35f)
-                                refresh()
-                                onSaveLocalNow(null)
-                                statusToast = "Extruded +0.35m"
-                            }
-                            ModifierActionRow("Inset Faces", "Create inner face bevel", ForgeIconType.INSET) {
-                                NativeEngine.applyInset(0.25f)
-                                refresh()
-                                onSaveLocalNow(null)
-                                statusToast = "Inset Applied"
-                            }
-                            ModifierActionRow("Duplicate Object", "Clone selected object", ForgeIconType.DUPLICATE) {
-                                NativeEngine.duplicateSelected()
-                                refresh()
-                                onSaveLocalNow(null)
-                                statusToast = "Duplicated"
-                            }
-                        }
-                    }
-
+                    // Phase 1.10: Expanded PBR Materials (18 Swatches + 8 Pro PBR Presets + Wire Overlay)
                     RightWindow.MATERIAL -> {
-                        val sel = snapshot.selectedObject
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("PBR Material", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { rightWindow = RightWindow.NONE })
-                        }
-                        Column(
-                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Color Swatches
-                            val swatches = listOf(
-                                Color(0xFFB5BDC9), Color(0xFFE67E22), Color(0xFFE74C3C), Color(0xFF2ECC71),
-                                Color(0xFF3498DB), Color(0xFF9B59B6), Color(0xFFF1C40F), Color(0xFF1ABC9C),
-                                Color(0xFFECF0F1), Color(0xFF7F8C8D), Color(0xFF34495E), Color(0xFF1F2229)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                swatches.chunked(6).forEach { rowCols ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        rowCols.forEach { c ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(c)
-                                                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                                    .clickable {
-                                                        NativeEngine.setSelectedColor(c.red, c.green, c.blue)
-                                                        refresh()
-                                                        onSaveLocalNow(null)
-                                                    }
-                                            )
+                        PanelHeader("PBR Material") { rightWindow = RightWindow.NONE }
+                        if (sel == null) {
+                            Text("Select an object to edit its material.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                        } else {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // 18 Color Swatches (3 rows x 6)
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    kMaterialSwatches.chunked(6).forEach { rowCols ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            rowCols.forEach { col ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(col)
+                                                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(7.dp))
+                                                        .clickable {
+                                                            NativeEngine.setSelectedColor(col.red, col.green, col.blue)
+                                                            viewportRef?.requestRender()
+                                                            refresh()
+                                                        }
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            // 5 One-Tap PBR Material Presets
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                val presets = listOf(
-                                    Triple("Clay", Pair(0.65f, 0.0f), Pair(0.0f, 1.0f)),
-                                    Triple("Metal", Pair(0.28f, 0.85f), Pair(0.0f, 1.0f)),
-                                    Triple("Chrome", Pair(0.08f, 1.0f), Pair(0.0f, 1.0f)),
-                                    Triple("Glass", Pair(0.10f, 0.15f), Pair(0.0f, 0.35f)),
-                                    Triple("Neon", Pair(0.25f, 0.0f), Pair(1.4f, 1.0f))
-                                )
-                                presets.forEach { (label, rm, ea) ->
+                                // 8 Pro PBR Presets (2 rows x 4)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    kPbrPresets.chunked(4).forEach { rowPresets ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            rowPresets.forEach { preset ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(Color(0xFF23252C))
+                                                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                                        .clickable {
+                                                            if (preset.r != null && preset.g != null && preset.b != null) {
+                                                                NativeEngine.setSelectedColor(preset.r, preset.g, preset.b)
+                                                            }
+                                                            NativeEngine.setSelectedMaterial(preset.rough, preset.metal, preset.emit, preset.alpha)
+                                                            viewportRef?.requestRender()
+                                                            refresh()
+                                                            showToast("${preset.label} preset applied")
+                                                        }
+                                                        .padding(vertical = 5.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(preset.label, color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Quick Toggles: Smooth Shading + Wireframe Overlay
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(7.dp))
-                                            .background(Color(0xFF242730))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                            .background(if (sel.smoothShading) ForgeColors.OrangeSoft else Color(0xFF23252C))
+                                            .border(1.dp, if (sel.smoothShading) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
                                             .clickable {
-                                                NativeEngine.setSelectedMaterial(rm.first, rm.second, ea.first, ea.second)
+                                                NativeEngine.setSmoothShading(!sel.smoothShading)
+                                                viewportRef?.requestRender()
                                                 refresh()
-                                                onSaveLocalNow(null)
-                                                statusToast = "Material: $label"
                                             }
-                                            .padding(vertical = 4.dp),
+                                            .padding(vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(label, color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (sel.smoothShading) "Smooth" else "Flat",
+                                            color = if (sel.smoothShading) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (snapshot.wireframeOverlay) ForgeColors.OrangeSoft else Color(0xFF23252C))
+                                            .border(1.dp, if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                            .clickable {
+                                                NativeEngine.setWireframeOverlay(!snapshot.wireframeOverlay)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        ForgeIcon(
+                                            ForgeIconType.WIREFRAME_OVERLAY,
+                                            if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                            12.dp
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "Wire",
+                                            color = if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
-                            }
 
-                            if (sel != null) {
-                                CompactSliderRow("Roughness", sel.roughness, 0.04f..1.0f) { v ->
+                                LabeledSlider("Roughness", sel.roughness, 0.05f..1.0f, "${(sel.roughness * 100).toInt()}%") { v ->
                                     NativeEngine.setSelectedMaterial(v, sel.metallic, sel.emission, sel.alpha)
+                                    viewportRef?.requestRender()
                                     refresh()
                                 }
-                                CompactSliderRow("Metallic", sel.metallic, 0f..1.0f) { v ->
+                                LabeledSlider("Metallic", sel.metallic, 0.0f..1.0f, "${(sel.metallic * 100).toInt()}%") { v ->
                                     NativeEngine.setSelectedMaterial(sel.roughness, v, sel.emission, sel.alpha)
+                                    viewportRef?.requestRender()
                                     refresh()
                                 }
-                                CompactSliderRow("Emission", sel.emission, 0f..2.0f) { v ->
+                                LabeledSlider("Emission", sel.emission, 0.0f..1.0f, "${(sel.emission * 100).toInt()}%") { v ->
                                     NativeEngine.setSelectedMaterial(sel.roughness, sel.metallic, v, sel.alpha)
+                                    viewportRef?.requestRender()
                                     refresh()
                                 }
-                                CompactSliderRow("Opacity", sel.alpha, 0.15f..1.0f) { v ->
+                                LabeledSlider("Opacity", sel.alpha, 0.1f..1.0f, "${(sel.alpha * 100).toInt()}%") { v ->
                                     NativeEngine.setSelectedMaterial(sel.roughness, sel.metallic, sel.emission, v)
+                                    viewportRef?.requestRender()
                                     refresh()
                                 }
-                            }
-
-                            // Wireframe Overlay Toggle
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (snapshot.wireframeOverlay) ForgeColors.OrangeSoft else Color(0xFF202229))
-                                    .border(
-                                        1.dp,
-                                        if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
-                                        RoundedCornerShape(9.dp)
-                                    )
-                                    .clickable {
-                                        NativeEngine.setWireframeOverlay(!snapshot.wireframeOverlay)
-                                        refresh()
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ForgeIcon(ForgeIconType.WIREFRAME_OVERLAY, if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
-                                    Text("Wireframe Overlay", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                }
-                                Text(
-                                    if (snapshot.wireframeOverlay) "ON" else "OFF",
-                                    color = if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }
 
+                    // Lighting & Backdrop Panel
                     RightWindow.LIGHT -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Lighting & Studio", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { rightWindow = RightWindow.NONE })
-                        }
-
+                        PanelHeader("Lighting & Studio") { rightWindow = RightWindow.NONE }
                         Column(
                             modifier = Modifier.verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Add 3D Light Button
+                            val presets = listOf(
+                                Triple(0, "Studio Neutral", Color(0xFFFFFFFF)),
+                                Triple(1, "Warm Sun", Color(0xFFFFB74D)),
+                                Triple(2, "Cool Rim", Color(0xFF64B5F6)),
+                                Triple(3, "Soft Ambient", Color(0xFFCE93D8))
+                            )
+                            presets.forEach { (idx, label, dotCol) ->
+                                val active = snapshot.lightPreset == idx
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) ForgeColors.OrangeSoft else Color(0xFF22242B))
+                                        .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            NativeEngine.setLightPreset(idx)
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(dotCol))
+                                    Text(label, color = if (active) ForgeColors.TextPrimary else ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+
+                            Text("Viewport Backdrop", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                listOf("Dark", "Slate", "Navy", "Light").forEachIndexed { idx, lbl ->
+                                    val active = snapshot.backdropPreset == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (active) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                                            .clickable {
+                                                NativeEngine.setBackdropPreset(idx)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(ForgeColors.OrangeSoft)
-                                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                                     .clickable {
                                         NativeEngine.addPrimitive(21)
+                                        viewportRef?.requestRender()
                                         refresh()
-                                        onSaveLocalNow(null)
-                                        statusToast = "Added 3D Light"
+                                        showToast("Point Light added (clean, no cone)")
                                     }
                                     .padding(vertical = 7.dp),
                                 horizontalArrangement = Arrangement.Center,
@@ -1227,221 +1261,80 @@ fun ForgeStudioScreen(
                             ) {
                                 ForgeIcon(ForgeIconType.SCENE_LIGHT, ForgeColors.BlenderOrange, 14.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("+ Add 3D Light (${snapshot.lights.size})", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            }
-
-                            // Scene Lights List
-                            if (snapshot.lights.isNotEmpty()) {
-                                Text("Scene Lights", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                snapshot.lights.forEach { lt ->
-                                    val sel = snapshot.selectedId == lt.id
-                                    val ltTypeLabel = when (lt.lightType) { 0 -> "Point"; 1 -> "Sun"; else -> "Spot" }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (sel) ForgeColors.OrangeSoft else Color(0xFF1D1F25))
-                                            .border(1.dp, if (sel) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                NativeEngine.selectObjectById(lt.id)
-                                                refresh()
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(lt.cr, lt.cg, lt.cb))
-                                            )
-                                            Text(lt.name, color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                            Text(ltTypeLabel, color = ForgeColors.TextSecondary, fontSize = 9.5.sp)
-                                        }
-                                        ForgeIcon(
-                                            ForgeIconType.EYE,
-                                            if (lt.visible) ForgeColors.BlenderOrange else ForgeColors.TextSecondary.copy(alpha = 0.4f),
-                                            14.dp,
-                                            Modifier.clickable {
-                                                NativeEngine.toggleObjectVisibility(lt.id)
-                                                refresh()
-                                                onSaveLocalNow(null)
-                                            }
-                                        )
-                                    }
-                                    if (sel) {
-                                        LightContextEditor(
-                                            light = lt,
-                                            onUpdate = { lType, lInt, r, g, b ->
-                                                NativeEngine.setObjectLightProps(lt.id, lType, lInt, r, g, b)
-                                                refresh()
-                                            },
-                                            onFinished = { onSaveLocalNow(null) }
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Studio Ambient Presets
-                            Text("Ambient Mood", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            val lightPresets = listOf(
-                                Triple(0, "Studio Neutral", Color(0xFFE5E7EB)),
-                                Triple(1, "Warm Sun", Color(0xFFFBBF24)),
-                                Triple(2, "Cool Rim", Color(0xFF60A5FA)),
-                                Triple(3, "Soft Ambient", Color(0xFFC084FC))
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                lightPresets.chunked(2).forEach { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        pair.forEach { (id, title, dotColor) ->
-                                            val active = snapshot.lightPreset == id
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(if (active) ForgeColors.OrangeSoft else Color(0xFF1D1F25))
-                                                    .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        NativeEngine.setLightPreset(id)
-                                                        refresh()
-                                                    }
-                                                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                                                Text(title, color = if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Studio Backdrop Selector
-                            Text("Studio Backdrop", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                listOf("Dark", "Twilight", "Day", "Blueprint").forEachIndexed { idx, label ->
-                                    val active = snapshot.backdropPreset == idx
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(if (active) ForgeColors.BlenderOrange else Color(0xFF202229))
-                                            .clickable {
-                                                NativeEngine.setBackdropPreset(idx)
-                                                refresh()
-                                                onSaveLocalNow(null)
-                                            }
-                                            .padding(vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(label, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
+                                Text("+ Add 3D Point Light (${snapshot.lights.size})", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
 
+                    // Scene Outliner / Layers
                     RightWindow.LAYERS -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Scene Outliner (${snapshot.objects.size})", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { rightWindow = RightWindow.NONE })
-                        }
+                        PanelHeader("Scene Outliner (${snapshot.objects.size})") { rightWindow = RightWindow.NONE }
                         LazyColumn(
                             modifier = Modifier.weight(1f, fill = false),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(snapshot.objects, key = { it.id }) { obj ->
-                                val sel = snapshot.selectedId == obj.id
-                                val isRenaming = renamingObjectId == obj.id
+                                val isSel = obj.id == snapshot.selectedId
                                 val typeIcon = when (obj.type) {
                                     1 -> ForgeIconType.SCENE_CAMERA
                                     2 -> ForgeIconType.SCENE_LIGHT
+                                    3 -> ForgeIconType.IMAGE_REF
                                     else -> ForgeIconType.OBJECT_PROPS
                                 }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(if (sel) ForgeColors.OrangeSoft else Color(0xFF1E2026))
-                                        .border(1.dp, if (sel) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSel) ForgeColors.OrangeSoft else Color(0xFF21232A))
+                                        .border(1.dp, if (isSel) ForgeColors.BlenderOrange else Color.Transparent, RoundedCornerShape(8.dp))
                                         .clickable {
                                             NativeEngine.selectObjectById(obj.id)
+                                            viewportRef?.requestRender()
                                             refresh()
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        .padding(horizontal = 7.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    ForgeIcon(typeIcon, if (sel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 13.dp)
-                                    if (isRenaming) {
+                                    ForgeIcon(typeIcon, if (isSel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 13.dp)
+                                    if (renamingObjectId == obj.id) {
                                         BasicTextField(
                                             value = renamingObjectText,
-                                            onValueChange = { if (it.length <= 24) renamingObjectText = it },
+                                            onValueChange = { if (it.length <= 28) renamingObjectText = it },
                                             singleLine = true,
-                                            textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 11.5.sp),
+                                            textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 11.sp),
                                             cursorBrush = SolidColor(ForgeColors.BlenderOrange),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Color(0xFF141519))
-                                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        ForgeIcon(
-                                            ForgeIconType.CHECK,
-                                            ForgeColors.AxisGreen,
-                                            14.dp,
-                                            Modifier.clickable {
-                                                if (renamingObjectText.isNotBlank()) {
-                                                    NativeEngine.renameObject(obj.id, renamingObjectText.trim())
-                                                    refresh()
-                                                    onSaveLocalNow(null)
-                                                }
-                                                renamingObjectId = -1
+                                        ForgeIcon(ForgeIconType.CHECK, ForgeColors.AxisGreen, 14.dp, Modifier.clickable {
+                                            if (renamingObjectText.isNotBlank()) {
+                                                NativeEngine.renameObject(obj.id, renamingObjectText.trim())
+                                                refresh()
                                             }
-                                        )
+                                            renamingObjectId = -1
+                                        })
                                     } else {
                                         Text(
                                             obj.name,
                                             color = if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.45f),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        ForgeIcon(
-                                            ForgeIconType.PENCIL,
-                                            ForgeColors.TextSecondary,
-                                            12.dp,
-                                            Modifier.clickable {
-                                                renamingObjectId = obj.id
-                                                renamingObjectText = obj.name
-                                            }
-                                        )
+                                        ForgeIcon(ForgeIconType.PENCIL, ForgeColors.TextSecondary, 12.dp, Modifier.clickable {
+                                            renamingObjectId = obj.id
+                                            renamingObjectText = obj.name
+                                        })
                                         ForgeIcon(
                                             ForgeIconType.EYE,
-                                            if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
+                                            if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.3f),
                                             13.dp,
                                             Modifier.clickable {
                                                 NativeEngine.toggleObjectVisibility(obj.id)
+                                                viewportRef?.requestRender()
                                                 refresh()
-                                                onSaveLocalNow(null)
                                             }
                                         )
                                     }
@@ -1449,25 +1342,48 @@ fun ForgeStudioScreen(
                             }
                         }
 
-                        // Quick Outliner Actions (Focus, Duplicate, Delete)
-                        if (snapshot.selectedObject != null) {
+                        // Quick Outliner Actions
+                        if (sel != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinerFooterBtn(ForgeIconType.FOCUS_TARGET, "Focus", Modifier.weight(1f)) {
-                                    NativeEngine.focusSelected()
-                                    statusToast = "Focused"
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF23252C))
+                                        .clickable {
+                                            NativeEngine.duplicateSelected()
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                            showToast("Object duplicated")
+                                        }
+                                        .padding(vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ForgeIcon(ForgeIconType.DUPLICATE, ForgeColors.TextPrimary, 12.dp)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Duplicate", color = ForgeColors.TextPrimary, fontSize = 10.sp)
                                 }
-                                OutlinerFooterBtn(ForgeIconType.DUPLICATE, "Copy", Modifier.weight(1f)) {
-                                    NativeEngine.duplicateSelected()
-                                    refresh()
-                                    onSaveLocalNow(null)
-                                }
-                                OutlinerFooterBtn(ForgeIconType.TRASH, "Del", Modifier.weight(1f), ForgeColors.AxisRed) {
-                                    NativeEngine.deleteSelected()
-                                    refresh()
-                                    onSaveLocalNow(null)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF332024))
+                                        .clickable {
+                                            NativeEngine.deleteSelected()
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                        }
+                                        .padding(vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ForgeIcon(ForgeIconType.TRASH, ForgeColors.AxisRed, 12.dp)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Delete", color = ForgeColors.AxisRed, fontSize = 10.sp)
                                 }
                             }
                         }
@@ -1478,350 +1394,291 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 10. + Add Library Popup (Real 3D Shaded Previews + Camera & Light at Top!)
-        if (activePopup == ActivePopup.ADD_LIBRARY) {
+        // 7. Bottom-Left Shading + Camera Bar (Sleek & Uncluttered!)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                    .blockViewportTouch()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                listOf(
+                    0 to ForgeIconType.WIREFRAME,
+                    1 to ForgeIconType.SOLID,
+                    2 to ForgeIconType.SHADED,
+                    3 to ForgeIconType.MATCAP
+                ).forEach { (id, ico) ->
+                    val active = shadingMode == id
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) ForgeColors.OrangeSoft else Color.Transparent)
+                            .clickable {
+                                shadingMode = id
+                                NativeEngine.setShadingMode(id)
+                                viewportRef?.requestRender()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ForgeIcon(ico, if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 16.dp)
+                    }
+                }
+            }
+
+            // Camera View Switcher Pill
+            val inCam = snapshot.activeCameraId >= 0
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (inCam) ForgeColors.BlenderOrange else ForgeColors.PanelDark.copy(alpha = 0.92f))
+                    .border(1.dp, if (inCam) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                    .blockViewportTouch()
+                    .clickable {
+                        activePopup = if (activePopup == ActivePopup.CAMERAS_WINDOW) ActivePopup.NONE else ActivePopup.CAMERAS_WINDOW
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ForgeIcon(ForgeIconType.CAMERA_VIEW, if (inCam) Color.White else ForgeColors.TextPrimary, 17.dp)
+            }
+        }
+
+        // 8. Bottom-Center Area: Live Gizmo Readout OR Sleek Phase 2 Timeline Dock Handle + Action Toast
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AnimatedVisibility(
+                visible = toastMsg != null,
+                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+                exit = fadeOut(tween(150))
+            ) {
+                val msg = toastMsg ?: ""
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (toastIsWarning) Color(0xEE3A2414) else Color(0xEE1F232B))
+                        .border(1.dp, if (toastIsWarning) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        msg,
+                        color = if (toastIsWarning) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (sel != null && snapshot.activeAxis in 0..2) {
+                val label = when (activeTool) { 1 -> "Move"; 2 -> "Rotate"; 3 -> "Scale"; else -> "Transform" }
+                val suffix = when (activeTool) { 1 -> "m"; 2 -> "°"; 3 -> "×"; else -> "" }
+                val (vx, vy, vz) = when (activeTool) {
+                    2 -> Triple(sel.rx, sel.ry, sel.rz)
+                    3 -> Triple(sel.sx, sel.sy, sel.sz)
+                    else -> Triple(sel.px, sel.py, sel.pz)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ForgeColors.PanelDark.copy(alpha = 0.94f))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(label, color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    AxisValueChip("X", vx, suffix, ForgeColors.AxisRed, snapshot.activeAxis == 0)
+                    AxisValueChip("Y", vy, suffix, ForgeColors.AxisGreen, snapshot.activeAxis == 1)
+                    AxisValueChip("Z", vz, suffix, ForgeColors.AxisBlue, snapshot.activeAxis == 2)
+                }
+            } else {
+                // Phase 1.10 Animation-Ready Collapsed Timeline Dock Handle (Phase 2 Animation!)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ForgeColors.PanelDark.copy(alpha = 0.88f))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                        .blockViewportTouch()
+                        .clickable {
+                            showToast("Animation Timeline & Keyframes — Phase 2 Next!")
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Timeline", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    ForgeIcon(ForgeIconType.CHEVRON_UP, ForgeColors.BlenderOrange, 13.dp)
+                    Box(Modifier.width(1.dp).height(11.dp).background(ForgeColors.PanelBorder))
+                    Text("1 / 250", color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+
+        // 9. Bottom-Right Live Viewport Telemetry
+        val highPoly = snapshot.totalTris >= 10000
+        Text(
+            text = "Z-Up | ${if (isOrtho) "Ortho" else "Persp"} | Tris: ${snapshot.totalTris}",
+            color = if (highPoly) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 12.dp)
+        )
+
+        // 10. Animated Popups (Add Asset Library, Project Settings, Cameras)
+        AnimatedVisibility(
+            visible = activePopup != ActivePopup.NONE,
+            enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.94f),
+            exit = fadeOut(tween(120)) + scaleOut(tween(130), targetScale = 0.95f)
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.58f))
                     .clickable { activePopup = ActivePopup.NONE },
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(min = 460.dp, max = 560.dp)
-                        .heightIn(max = 330.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(ForgeColors.PanelElevated)
-                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
-                        .blockViewportTouch()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Add to Scene", color = ForgeColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 16.dp, Modifier.clickable { activePopup = ActivePopup.NONE })
-                    }
-
-                    // Top Featured Row: 3D Camera & 3D Light (Blender Wireframe Previews)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AssetCatalog.sceneEssentials.forEach { item ->
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(Color(0xFF1F2229))
-                                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.45f), RoundedCornerShape(11.dp))
-                                    .clickable {
-                                        NativeEngine.addPrimitive(item.typeId)
-                                        refresh()
-                                        onSaveLocalNow(null)
-                                        statusToast = "Added ${item.name}"
-                                        activePopup = ActivePopup.NONE
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AssetPreview3D(typeId = item.typeId, size = 34.dp)
-                                Column {
-                                    Text(item.name, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(item.subtitle, color = ForgeColors.TextSecondary, fontSize = 9.5.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    // Category Tabs
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(AssetCategory.SHAPES_3D, AssetCategory.SHAPES_2D, AssetCategory.LOW_POLY).forEach { cat ->
-                                val active = libraryTab == cat
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (active) ForgeColors.BlenderOrange else Color(0xFF23252C))
-                                        .clickable { libraryTab = cat }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text(cat.title, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ForgeColors.OrangeSoft)
-                                .clickable {
-                                    activePopup = ActivePopup.NONE
-                                    onRequestImportFile()
-                                }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ForgeIcon(ForgeIconType.IMPORT, ForgeColors.BlenderOrange, 13.dp)
-                            Text("Import 3D", color = ForgeColors.BlenderOrange, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    // Real 3D Shaded Asset Grid
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        items(AssetCatalog.byCategory(libraryTab)) { item ->
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF1F2127))
-                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        NativeEngine.addPrimitive(item.typeId)
-                                        refresh()
-                                        onSaveLocalNow(null)
-                                        statusToast = "Added ${item.name}"
-                                        activePopup = ActivePopup.NONE
-                                    }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                AssetPreview3D(typeId = item.typeId, size = 38.dp)
-                                Text(item.name, color = ForgeColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 11. Project Settings Popup (Rename, Save Local + Thumbnail, Backup .F3D, Import 3D)
-        if (activePopup == ActivePopup.PROJECT_SETTINGS) {
-            var editName by remember(projectName) { mutableStateOf(projectName) }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable { activePopup = ActivePopup.NONE },
-                contentAlignment = Alignment.TopStart
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(start = 12.dp, top = 54.dp)
-                        .width(275.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ForgeColors.PanelElevated)
-                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
-                        .blockViewportTouch()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Project Settings", color = ForgeColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { activePopup = ActivePopup.NONE })
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF17181C))
-                                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 7.dp)
-                        ) {
-                            BasicTextField(
-                                value = editName,
-                                onValueChange = { if (it.length <= 40) editName = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 12.sp),
-                                cursorBrush = SolidColor(ForgeColors.BlenderOrange),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ForgeColors.BlenderOrange)
-                                .clickable {
-                                    if (editName.isNotBlank()) onRenameProject(editName.trim())
-                                    statusToast = "Renamed Project"
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Text("Save", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    SettingsMenuRow(ForgeIconType.SAVE, "Save Project & Snapshot") {
-                        activePopup = ActivePopup.NONE
-                        val vp = viewportRef
-                        if (vp != null) {
-                            vp.captureFrame(cleanRender = false) { bmp ->
-                                onSaveLocalNow(bmp)
-                                statusToast = "Saved Locally"
-                            }
-                        } else {
-                            onSaveLocalNow(null)
-                            statusToast = "Saved Locally"
-                        }
-                    }
-                    SettingsMenuRow(ForgeIconType.SHIELD_CHECK, "Backup to Phone (.F3D)", ForgeColors.BlenderOrange) {
-                        activePopup = ActivePopup.NONE
-                        onRequestBackupF3d()
-                    }
-                    SettingsMenuRow(ForgeIconType.IMPORT, "Import .OBJ / .STL / .F3D") {
-                        activePopup = ActivePopup.NONE
-                        onRequestImportFile()
-                    }
-                    SettingsMenuRow(ForgeIconType.EXPORT, "Export Mesh (.OBJ)") {
-                        activePopup = ActivePopup.NONE
-                        onRequestExportObj()
-                    }
-                }
-            }
-        }
-
-        // 12. Scene Cameras Manager Popup
-        if (activePopup == ActivePopup.CAMERAS_WINDOW) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable { activePopup = ActivePopup.NONE },
-                contentAlignment = Alignment.BottomStart
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(start = 14.dp, bottom = 56.dp)
-                        .width(260.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ForgeColors.PanelElevated)
-                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
-                        .blockViewportTouch()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Scene Cameras (${snapshot.cameras.size})", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { activePopup = ActivePopup.NONE })
-                    }
-
-                    if (snapshot.cameras.isEmpty()) {
-                        Text("No 3D cameras in scene yet.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
-                    } else {
-                        snapshot.cameras.forEach { cam ->
-                            val viewing = snapshot.activeCameraId == cam.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (viewing) ForgeColors.OrangeSoft else Color(0xFF1D1F25))
-                                    .border(1.dp, if (viewing) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
-                                    .clickable {
-                                        NativeEngine.setActiveCameraView(if (viewing) -1 else cam.id)
-                                        refresh()
-                                        activePopup = ActivePopup.NONE
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ForgeIcon(ForgeIconType.SCENE_CAMERA, if (viewing) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
-                                    Text(cam.name, color = ForgeColors.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                                }
-                                Text(
-                                    if (viewing) "Active" else "View",
-                                    color = if (viewing) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(ForgeColors.BlenderOrange)
-                            .clickable {
-                                NativeEngine.addPrimitive(20)
+                when (activePopup) {
+                    ActivePopup.ADD_LIBRARY -> {
+                        AddAssetModal(
+                            selectedCategory = libraryTab,
+                            onSelectCategory = { libraryTab = it },
+                            onDismiss = { activePopup = ActivePopup.NONE },
+                            onAddAsset = { typeId ->
+                                NativeEngine.addPrimitive(typeId)
+                                viewportRef?.requestRender()
                                 refresh()
-                                onSaveLocalNow(null)
-                                statusToast = "Added 3D Camera"
+                                activePopup = ActivePopup.NONE
+                            },
+                            onImport3DFile = {
+                                activePopup = ActivePopup.NONE
+                                onRequestImportFile()
+                            },
+                            onImportImagePlane = {
+                                activePopup = ActivePopup.NONE
+                                onRequestImportImagePlane()
                             }
-                            .padding(vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ForgeIcon(ForgeIconType.ADD, Color.White, 14.dp)
-                        Spacer(Modifier.width(5.dp))
-                        Text("Add 3D Camera", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        )
                     }
+
+                    ActivePopup.PROJECT_SETTINGS -> {
+                        ProjectSettingsModal(
+                            projectName = projectName,
+                            onDismiss = { activePopup = ActivePopup.NONE },
+                            onRename = { newName ->
+                                onRenameProject(newName)
+                                activePopup = ActivePopup.NONE
+                                showToast("Project renamed")
+                            },
+                            onSaveNow = {
+                                activePopup = ActivePopup.NONE
+                                val vp = viewportRef
+                                if (vp != null) {
+                                    vp.captureFrame { bmp ->
+                                        onSaveLocalNow(bmp)
+                                        showToast("Saved locally!")
+                                    }
+                                } else {
+                                    onSaveLocalNow(null)
+                                    showToast("Saved locally!")
+                                }
+                            },
+                            onBackupF3d = {
+                                activePopup = ActivePopup.NONE
+                                onRequestBackupF3d()
+                            },
+                            onExportObj = {
+                                activePopup = ActivePopup.NONE
+                                onRequestExportObj()
+                            },
+                            onRenderPng = {
+                                activePopup = ActivePopup.NONE
+                                triggerCleanRenderPng()
+                            }
+                        )
+                    }
+
+                    ActivePopup.CAMERAS_WINDOW -> {
+                        CamerasModal(
+                            cameras = snapshot.cameras,
+                            activeCameraId = snapshot.activeCameraId,
+                            onDismiss = { activePopup = ActivePopup.NONE },
+                            onSelectCameraView = { camId ->
+                                NativeEngine.setActiveCameraView(camId)
+                                viewportRef?.requestRender()
+                                refresh()
+                                activePopup = ActivePopup.NONE
+                            },
+                            onAddCamera = {
+                                NativeEngine.addPrimitive(20)
+                                viewportRef?.requestRender()
+                                refresh()
+                                showToast("3D Camera added")
+                            },
+                            onResetViewport = {
+                                NativeEngine.setActiveCameraView(-1)
+                                NativeEngine.setCameraPreset(0)
+                                viewportRef?.requestRender()
+                                refresh()
+                                activePopup = ActivePopup.NONE
+                            }
+                        )
+                    }
+
+                    ActivePopup.NONE -> {}
                 }
             }
         }
 
-        // 13. Custom Forge3D Floating Mini Numpad (Touch-Through Blocked + Cursor Editing!)
+        // 11. Floating Mini Numpad (Cursor-Editable Precision Transform Input)
         val editTarget = editingAxis
-        if (editTarget != null) {
+        if (editTarget != null && sel != null) {
             FloatingMiniNumpad(
                 title = editTarget.first,
-                modeIdx = editTarget.second,
-                axisIdx = editTarget.third,
-                valueText = editingText,
-                cursorPos = editingCursor,
-                onMoveCursor = { delta ->
-                    editingFresh = false
-                    editingCursor = (editingCursor + delta).coerceIn(0, editingText.length)
-                },
-                onInsertChar = { ch ->
+                text = editingText,
+                cursorIndex = editingCursor,
+                onInsert = { ch ->
                     if (editingFresh) {
-                        editingText = if (ch == ".") "0." else ch
-                        editingCursor = editingText.length
+                        editingText = ch
+                        editingCursor = ch.length
                         editingFresh = false
-                    } else if (ch != "." || !editingText.contains(".")) {
-                        val pos = editingCursor.coerceIn(0, editingText.length)
-                        editingText = editingText.substring(0, pos) + ch + editingText.substring(pos)
-                        editingCursor = pos + ch.length
+                    } else if (editingText.length < 10) {
+                        val c = editingCursor.coerceIn(0, editingText.length)
+                        editingText = editingText.substring(0, c) + ch + editingText.substring(c)
+                        editingCursor = c + ch.length
+                    }
+                },
+                onToggleSign = {
+                    editingFresh = false
+                    if (editingText.startsWith("-")) {
+                        editingText = editingText.drop(1)
+                        editingCursor = (editingCursor - 1).coerceAtLeast(0)
+                    } else {
+                        editingText = "-$editingText"
+                        editingCursor = (editingCursor + 1).coerceAtMost(editingText.length)
                     }
                 },
                 onBackspace = {
                     editingFresh = false
-                    val pos = editingCursor.coerceIn(0, editingText.length)
-                    if (pos > 0) {
-                        editingText = editingText.substring(0, pos - 1) + editingText.substring(pos)
-                        editingCursor = pos - 1
+                    val c = editingCursor.coerceIn(0, editingText.length)
+                    if (c > 0) {
+                        editingText = editingText.removeRange(c - 1, c)
+                        editingCursor = c - 1
                     }
                 },
                 onClear = {
@@ -1829,743 +1686,660 @@ fun ForgeStudioScreen(
                     editingCursor = 0
                     editingFresh = false
                 },
-                onToggleSign = {
+                onMoveCursor = { delta ->
                     editingFresh = false
-                    if (editingText.startsWith("-")) {
-                        editingText = editingText.removePrefix("-")
-                        editingCursor = (editingCursor - 1).coerceAtLeast(0)
-                    } else {
-                        editingText = "-$editingText"
-                        editingCursor = (editingCursor + 1).coerceAtMost(editingText.length)
-                    }
+                    editingCursor = (editingCursor + delta).coerceIn(0, editingText.length)
                 },
-                onPreset = { presetStr ->
-                    editingText = presetStr
-                    editingCursor = presetStr.length
-                    editingFresh = false
-                },
-                onApply = {
+                onDismiss = { editingAxis = null },
+                onConfirm = {
                     val parsed = editingText.toFloatOrNull()
                     if (parsed != null) {
-                        applyTransformValue(editTarget.second, editTarget.third, parsed)
+                        val safe = if (editTarget.second == 2) parsed.coerceAtLeast(0.05f) else parsed
+                        applySingleTransformAxis(sel, editTarget.second, editTarget.third, safe)
+                        viewportRef?.requestRender()
+                        refresh()
                     }
                     editingAxis = null
-                },
-                onDismiss = { editingAxis = null }
+                }
             )
         }
-
-        // 14. Subtle Status Toast Pill
-        AnimatedVisibility(
-            visible = statusToast != null,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 56.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xDD1C1E24))
-                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-            ) {
-                Text(statusToast ?: "", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-            }
-        }
     }
 }
 
+private fun applySingleTransformAxis(sel: SceneObjectInfo, tab: Int, axis: Int, value: Float) {
+    var px = sel.px; var py = sel.py; var pz = sel.pz
+    var rx = sel.rx; var ry = sel.ry; var rz = sel.rz
+    var sx = sel.sx; var sy = sel.sy; var sz = sel.sz
+    when (tab) {
+        0 -> when (axis) { 0 -> px = value; 1 -> py = value; else -> pz = value }
+        1 -> when (axis) { 0 -> rx = value; 1 -> ry = value; else -> rz = value }
+        else -> when (axis) { 0 -> sx = value; 1 -> sy = value; else -> sz = value }
+    }
+    NativeEngine.setTransform(px, py, pz, rx, ry, rz, sx, sy, sz)
+}
+
 @Composable
-private fun TransformStepperRow(
-    axisLabel: String,
-    axisColor: Color,
-    value: Float,
-    unit: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    onTapValue: () -> Unit
-) {
-    Row(
+private fun AxisDotButton(label: String, color: Color, onClick: () -> Unit) {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xFF1A1C22))
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.22f))
+            .border(1.dp, color, CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        Text(axisLabel, color = axisColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(14.dp))
-        Text(
-            text = String.format(Locale.US, "%.2f%s", value, unit),
-            color = ForgeColors.TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onTapValue() }
-                .padding(horizontal = 4.dp, vertical = 4.dp)
-        )
-        // Large Tactile 28.dp Bordered [ − ] and [ + ] Steppers
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(Color(0xFF282B34))
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                .clickable { onMinus() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text("−", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(Color(0xFF282B34))
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                .clickable { onPlus() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text("+", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
-private fun LightContextEditor(
-    light: SceneObjectInfo,
-    onUpdate: (lightType: Int, intensity: Float, r: Float, g: Float, b: Float) -> Unit,
-    onFinished: () -> Unit
+private fun SmallTopIconBtn(icon: ForgeIconType, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) ForgeColors.OrangeSoft else Color(0xFF22242B))
+            .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        ForgeIcon(icon, if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 14.dp)
+    }
+}
+
+@Composable
+private fun EditShelfButton(icon: ForgeIconType, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(42.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFF21232A))
+            .clickable { onClick() }
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        ForgeIcon(icon, ForgeColors.TextPrimary, 15.dp)
+        Text(label, color = ForgeColors.TextSecondary, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PanelHeader(title: String, onClose: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { onClose() })
+    }
+}
+
+@Composable
+private fun ModifierCard(
+    icon: ForgeIconType,
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF1A1C22))
+            .background(Color(0xFF21232A))
             .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Point | Sun | Spot chips
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ForgeIcon(icon, ForgeColors.BlenderOrange, 14.dp)
+            Text(title, color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        content()
+    }
+}
+
+@Composable
+private fun LabeledSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueLabel: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            listOf("Point", "Sun", "Spot").forEachIndexed { idx, label ->
-                val active = light.lightType == idx
-                Box(
+            Text(label, color = ForgeColors.TextSecondary, fontSize = 10.sp)
+            Text(valueLabel, color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.height(24.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = ForgeColors.BlenderOrange,
+                activeTrackColor = ForgeColors.BlenderOrange,
+                inactiveTrackColor = Color(0xFF2B2E38)
+            )
+        )
+    }
+}
+
+@Composable
+private fun TransformAxisRow(
+    axisLabel: String,
+    axisColor: Color,
+    value: Float,
+    step: Float,
+    onDelta: (Float) -> Unit,
+    onTapValue: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF1F2128))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onTapValue() }
+        ) {
+            Text(axisLabel, color = axisColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                String.format(Locale.US, "%.2f", value),
+                color = ForgeColors.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF2A2D36))
+                    .clickable { onDelta(-step) },
+                contentAlignment = Alignment.Center
+            ) { Text("-", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF2A2D36))
+                    .clickable { onDelta(step) },
+                contentAlignment = Alignment.Center
+            ) { Text("+", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun AxisValueChip(axis: String, value: Float, suffix: String, color: Color, active: Boolean) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append("$axis ") }
+            withStyle(SpanStyle(color = if (active) Color.White else ForgeColors.TextPrimary, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)) {
+                append(String.format(Locale.US, "%.2f%s", value, suffix))
+            }
+        },
+        fontSize = 11.sp
+    )
+}
+
+@Composable
+private fun AddAssetModal(
+    selectedCategory: AssetCategory,
+    onSelectCategory: (AssetCategory) -> Unit,
+    onDismiss: () -> Unit,
+    onAddAsset: (Int) -> Unit,
+    onImport3DFile: () -> Unit,
+    onImportImagePlane: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(min = 470.dp, max = 590.dp)
+            .heightIn(max = 350.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(ForgeColors.PanelElevated)
+            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
+            .blockViewportTouch()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Add 3D Object", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 18.dp, Modifier.clickable { onDismiss() })
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                AssetCategory.entries.forEach { cat ->
+                    val active = selectedCategory == cat
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                            .clickable { onSelectCategory(cat) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(cat.title, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (active) ForgeColors.BlenderOrange else Color(0xFF252831))
-                        .clickable {
-                            onUpdate(idx, light.lightIntensity, light.cr, light.cg, light.cb)
-                            onFinished()
-                        }
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF23252C))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                        .clickable { onImportImagePlane() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(label, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    ForgeIcon(ForgeIconType.IMAGE_REF, ForgeColors.BlenderOrange, 12.dp)
+                    Text("3D Image", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(ForgeColors.OrangeSoft)
+                        .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .clickable { onImport3DFile() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.IMPORT, ForgeColors.BlenderOrange, 12.dp)
+                    Text("Import", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // Intensity slider
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+        val items = AssetCatalog.byCategory(selectedCategory)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Intensity", color = ForgeColors.TextSecondary, fontSize = 10.sp)
-            Text(String.format(Locale.US, "%.1fx", light.lightIntensity), color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-        Slider(
-            value = light.lightIntensity.coerceIn(0.2f, 4.0f),
-            onValueChange = { v -> onUpdate(light.lightType, v, light.cr, light.cg, light.cb) },
-            onValueChangeFinished = onFinished,
-            valueRange = 0.2f..4.0f,
-            colors = SliderDefaults.colors(
-                thumbColor = ForgeColors.BlenderOrange,
-                activeTrackColor = ForgeColors.BlenderOrange
-            ),
-            modifier = Modifier.height(20.dp)
-        )
-
-        // 6 Quick Light Color Dots
-        val colors = listOf(
-            Color(0xFFFFF3CC), Color(0xFFFFFFFF), Color(0xFFAAD4FF),
-            Color(0xFFFF9A4D), Color(0xFF66FFE0), Color(0xFFFF66CC)
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            colors.forEach { c ->
-                Box(
+            items(items) { asset ->
+                Column(
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(c)
-                        .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                        .clickable {
-                            onUpdate(light.lightType, light.lightIntensity, c.red, c.green, c.blue)
-                            onFinished()
-                        }
-                )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF202228))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                        .clickable { onAddAsset(asset.typeId) }
+                        .padding(vertical = 8.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AssetPreview3D(typeId = asset.typeId, size = 40.dp)
+                    Text(asset.name, color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CompactSliderRow(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
+private fun ProjectSettingsModal(
+    projectName: String,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+    onSaveNow: () -> Unit,
+    onBackupF3d: () -> Unit,
+    onExportObj: () -> Unit,
+    onRenderPng: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    var nameText by remember(projectName) { mutableStateOf(projectName) }
+
+    Column(
+        modifier = Modifier
+            .width(360.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(ForgeColors.PanelElevated)
+            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
+            .blockViewportTouch()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        PanelHeader("Project & Export") { onDismiss() }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF17181C))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                BasicTextField(
+                    value = nameText,
+                    onValueChange = { if (it.length <= 40) nameText = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 12.sp),
+                    cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ForgeColors.BlenderOrange)
+                    .clickable { if (nameText.isNotBlank()) onRename(nameText.trim()) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text("Rename", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        SettingsActionRow(ForgeIconType.SAVE, "Save Scene & Thumbnail Now", ForgeColors.TextPrimary, onSaveNow)
+        SettingsActionRow(ForgeIconType.RENDER_IMAGE, "Render Clean Studio PNG", ForgeColors.BlenderOrange, onRenderPng)
+        SettingsActionRow(ForgeIconType.SHIELD_CHECK, "Backup Project (.F3D)", ForgeColors.AxisGreen, onBackupF3d)
+        SettingsActionRow(ForgeIconType.EXPORT, "Export 3D Model (.OBJ)", ForgeColors.TextPrimary, onExportObj)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(icon: ForgeIconType, label: String, tint: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF21232A))
+            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        ForgeIcon(icon, tint, 16.dp)
+        Text(label, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun CamerasModal(
+    cameras: List<SceneObjectInfo>,
+    activeCameraId: Int,
+    onDismiss: () -> Unit,
+    onSelectCameraView: (Int) -> Unit,
+    onAddCamera: () -> Unit,
+    onResetViewport: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(320.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(ForgeColors.PanelElevated)
+            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
+            .blockViewportTouch()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PanelHeader("Scene Cameras") { onDismiss() }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (activeCameraId < 0) ForgeColors.OrangeSoft else Color(0xFF21232A))
+                .border(1.dp, if (activeCameraId < 0) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                .clickable { onResetViewport() }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, color = ForgeColors.TextSecondary, fontSize = 10.sp)
-            Text(String.format(Locale.US, "%.2f", value), color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("Free Viewport Camera", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("Reset", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = ForgeColors.BlenderOrange,
-                activeTrackColor = ForgeColors.BlenderOrange
-            ),
-            modifier = Modifier.height(20.dp)
-        )
+
+        cameras.forEach { cam ->
+            val active = activeCameraId == cam.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (active) ForgeColors.OrangeSoft else Color(0xFF21232A))
+                    .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                    .clickable { onSelectCameraView(cam.id) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ForgeIcon(ForgeIconType.SCENE_CAMERA, if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
+                    Text(cam.name, color = ForgeColors.TextPrimary, fontSize = 12.sp)
+                }
+                Text("${cam.cameraFov.toInt()}°", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(ForgeColors.BlenderOrange)
+                .clickable { onAddCamera() }
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ForgeIcon(ForgeIconType.ADD, Color.White, 14.dp)
+            Spacer(Modifier.width(5.dp))
+            Text("Add New 3D Camera", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
 private fun FloatingMiniNumpad(
     title: String,
-    modeIdx: Int,
-    axisIdx: Int,
-    valueText: String,
-    cursorPos: Int,
-    onMoveCursor: (Int) -> Unit,
-    onInsertChar: (String) -> Unit,
+    text: String,
+    cursorIndex: Int,
+    onInsert: (String) -> Unit,
+    onToggleSign: () -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
-    onToggleSign: () -> Unit,
-    onPreset: (String) -> Unit,
-    onApply: () -> Unit,
-    onDismiss: () -> Unit
+    onMoveCursor: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
 ) {
-    val axisColor = when (axisIdx) { 0 -> ForgeColors.AxisRed; 1 -> ForgeColors.AxisGreen; else -> ForgeColors.AxisBlue }
-    val presets = when (modeIdx) {
-        1 -> listOf("0", "45", "90", "180")
-        2 -> listOf("0.5", "1", "2", "3")
-        else -> listOf("0", "0.5", "1", "2")
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
+            .background(Color.Black.copy(alpha = 0.55f))
             .clickable { onDismiss() },
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(244.dp)
+                .width(236.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(ForgeColors.PanelElevated)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
                 .blockViewportTouch()
-                .padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(axisColor))
-                    Text(title, color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-                ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { onDismiss() })
-            }
+            PanelHeader(title) { onDismiss() }
 
-            // Display Box with Live Orange Caret + Cursor Left/Right Buttons
-            val safeCursor = cursorPos.coerceIn(0, valueText.length)
-            val displayAnnotated = buildAnnotatedString {
-                append(valueText.substring(0, safeCursor))
-                withStyle(SpanStyle(color = ForgeColors.BlenderOrange, fontWeight = FontWeight.ExtraBold)) {
-                    append("|")
-                }
-                append(valueText.substring(safeCursor))
-            }
-            Row(
+            val safeIdx = cursorIndex.coerceIn(0, text.length)
+            val displayWithCursor = text.substring(0, safeIdx) + "|" + text.substring(safeIdx)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF14161B))
-                    .border(1.dp, axisColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF17181C))
+                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = displayAnnotated,
+                    displayWithCursor,
                     color = ForgeColors.TextPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF242730))
-                            .clickable { onMoveCursor(-1) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("◀", color = ForgeColors.TextPrimary, fontSize = 10.sp)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF242730))
-                            .clickable { onMoveCursor(1) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("▶", color = ForgeColors.TextPrimary, fontSize = 10.sp)
-                    }
-                }
             }
 
-            // Quick Presets
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                presets.forEach { p ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF22252E))
-                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                            .clickable { onPreset(p) }
-                            .padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            if (modeIdx == 1) "${p}°" else if (modeIdx == 2) "${p}×" else p,
-                            color = ForgeColors.BlenderOrange,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+            // Cursor Navigation & Clear Row
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                NumpadBtn("◀", Modifier.weight(1f)) { onMoveCursor(-1) }
+                NumpadBtn("▶", Modifier.weight(1f)) { onMoveCursor(1) }
+                NumpadBtn("⌫", Modifier.weight(1f)) { onBackspace() }
+                NumpadBtn("C", Modifier.weight(1f), accent = true) { onClear() }
             }
 
-            // Keypad Rows
             val rows = listOf(
-                listOf("7", "8", "9", "⌫"),
-                listOf("4", "5", "6", "C"),
-                listOf("1", "2", "3", "±")
+                listOf("7", "8", "9"),
+                listOf("4", "5", "6"),
+                listOf("1", "2", "3"),
+                listOf("±", "0", ".")
             )
-            rows.forEach { r ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    r.forEach { key ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (key in listOf("⌫", "C", "±")) Color(0xFF2B2F3A) else Color(0xFF22252E))
-                                .clickable {
-                                    when (key) {
-                                        "⌫" -> onBackspace()
-                                        "C" -> onClear()
-                                        "±" -> onToggleSign()
-                                        else -> onInsertChar(key)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(key, color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            rows.forEach { rowKeys ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    rowKeys.forEach { key ->
+                        NumpadBtn(key, Modifier.weight(1f)) {
+                            when (key) {
+                                "±" -> onToggleSign()
+                                "." -> if (!text.contains(".")) onInsert(".")
+                                else -> onInsert(key)
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Row: 0, ., Apply
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ForgeColors.BlenderOrange)
+                    .clickable { onConfirm() }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF22252E))
-                        .clickable { onInsertChar("0") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("0", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF22252E))
-                        .clickable { onInsertChar(".") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(".", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(2f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ForgeColors.BlenderOrange)
-                        .clickable { onApply() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Apply", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                }
+                Text("Apply Value", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
 @Composable
-private fun ReferenceBoardCard(
-    bitmap: Bitmap,
-    translucent: Boolean,
-    large: Boolean,
-    onToggleOpacity: () -> Unit,
-    onToggleSize: () -> Unit,
-    onPickNew: () -> Unit,
-    onClose: () -> Unit,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val imgBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-    Column(
+private fun NumpadBtn(label: String, modifier: Modifier, accent: Boolean = false, onClick: () -> Unit) {
+    Box(
         modifier = modifier
-            .width(if (large) 205.dp else 138.dp)
-            .alpha(if (translucent) 0.55f else 0.96f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(ForgeColors.PanelDark)
-            .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-            .blockViewportTouch()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF1B1D24))
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Ref", color = ForgeColors.BlenderOrange, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (translucent) "55%" else "100%",
-                    color = ForgeColors.TextSecondary,
-                    fontSize = 9.sp,
-                    modifier = Modifier.clickable { onToggleOpacity() }
-                )
-                Text(
-                    if (large) "S" else "L",
-                    color = ForgeColors.TextSecondary,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { onToggleSize() }
-                )
-                ForgeIcon(ForgeIconType.IMAGE_REF, ForgeColors.TextSecondary, 11.dp, Modifier.clickable { onPickNew() })
-                ForgeIcon(ForgeIconType.TRASH, ForgeColors.AxisRed, 11.dp, Modifier.clickable { onClear() })
-                ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 11.dp, Modifier.clickable { onClose() })
-            }
-        }
-        Image(
-            bitmap = imgBitmap,
-            contentDescription = "Reference Board",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (large) 136.dp else 92.dp)
-        )
-    }
-}
-
-@Composable
-private fun CameraViewfinderOverlay(
-    cameraName: String,
-    cameraCount: Int,
-    onSwitchCameras: () -> Unit,
-    onExitCameraView: () -> Unit
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val padX = size.width * 0.14f
-            val padY = size.height * 0.14f
-            val left = padX; val right = size.width - padX
-            val top = padY; val bottom = size.height - padY
-            val corner = 24f
-            val col = ForgeColors.BlenderOrange.copy(alpha = 0.85f)
-            val sw = 3f
-            // 4 L-shaped viewfinder corners
-            drawLine(col, Offset(left, top), Offset(left + corner, top), sw)
-            drawLine(col, Offset(left, top), Offset(left, top + corner), sw)
-            drawLine(col, Offset(right, top), Offset(right - corner, top), sw)
-            drawLine(col, Offset(right, top), Offset(right, top + corner), sw)
-            drawLine(col, Offset(left, bottom), Offset(left + corner, bottom), sw)
-            drawLine(col, Offset(left, bottom), Offset(left, bottom - corner), sw)
-            drawLine(col, Offset(right, bottom), Offset(right - corner, bottom), sw)
-            drawLine(col, Offset(right, bottom), Offset(right, bottom - corner), sw)
-        }
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 54.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xDD1A1C22))
-                .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(10.dp))
-                .blockViewportTouch()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ForgeIcon(ForgeIconType.SCENE_CAMERA, ForgeColors.BlenderOrange, 13.dp)
-            Text(cameraName, color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            if (cameraCount > 1) {
-                Text(
-                    "Switch",
-                    color = ForgeColors.BlenderOrange,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { onSwitchCameras() }
-                )
-            }
-            Text(
-                "Exit",
-                color = ForgeColors.AxisRed,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { onExitCameraView() }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModifierActionRow(title: String, subtitle: String, icon: ForgeIconType, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xFF1E2027))
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ForgeIcon(icon, ForgeColors.BlenderOrange, 16.dp)
-        Column {
-            Text(title, color = ForgeColors.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = ForgeColors.TextSecondary, fontSize = 9.5.sp)
-        }
-    }
-}
-
-@Composable
-private fun SettingsMenuRow(
-    icon: ForgeIconType,
-    label: String,
-    tint: Color = ForgeColors.TextPrimary,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xFF1D1F25))
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ForgeIcon(icon, tint, 15.dp)
-        Text(label, color = tint, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun OutlinerFooterBtn(
-    icon: ForgeIconType,
-    label: String,
-    modifier: Modifier = Modifier,
-    tint: Color = ForgeColors.TextPrimary,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = modifier
+            .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF242731))
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
-            .clickable { onClick() }
-            .padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ForgeIcon(icon, tint, 12.dp)
-        Spacer(Modifier.width(3.dp))
-        Text(label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun VerticalDividerDot() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(16.dp)
-            .background(ForgeColors.PanelBorder)
-    )
-}
-
-@Composable
-private fun IconButtonSmall(icon: ForgeIconType, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .clickable(enabled = enabled) { onClick() },
+            .background(if (accent) ForgeColors.OrangeSoft else Color(0xFF242730))
+            .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        ForgeIcon(
-            icon,
-            if (enabled) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
-            15.dp
+        Text(
+            label,
+            color = if (accent) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
 
-@Composable
-private fun AxisCircleBadge(label: String, color: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(color.copy(alpha = 0.20f))
-            .border(1.2.dp, color, CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun CircleIconButton(icon: ForgeIconType, active: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(if (active) ForgeColors.OrangeSoft else Color(0xFF23252C))
-            .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, CircleShape)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        ForgeIcon(icon, if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 13.dp)
-    }
-}
-
+/**
+ * Animated Forge3D Orange-Pulse Splash Overlay shown smoothly on app launch.
+ */
 @Composable
 fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
-    val logoScale = remember { Animatable(0.76f) }
-    val logoAlpha = remember { Animatable(0f) }
-    val ringScale = remember { Animatable(0.65f) }
-    val ringAlpha = remember { Animatable(0.85f) }
-    val overlayAlpha = remember { Animatable(1f) }
+    val ringScale = remember { Animatable(0.55f) }
+    val ringAlpha = remember { Animatable(0.9f) }
+    val logoScale = remember { Animatable(0.72f) }
+    val rootAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
         launch {
-            logoAlpha.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+            ringScale.animateTo(1.75f, tween(900, easing = FastOutSlowInEasing))
         }
         launch {
-            logoScale.animateTo(1.04f, tween(360, easing = FastOutSlowInEasing))
-            logoScale.animateTo(1.0f, tween(180, easing = FastOutSlowInEasing))
+            ringAlpha.animateTo(0f, tween(900, easing = FastOutSlowInEasing))
         }
         launch {
-            ringScale.animateTo(1.75f, tween(650, easing = FastOutSlowInEasing))
+            logoScale.animateTo(1.0f, tween(520, easing = FastOutSlowInEasing))
         }
-        launch {
-            ringAlpha.animateTo(0f, tween(650, easing = FastOutSlowInEasing))
-        }
-        delay(680)
-        overlayAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+        delay(980)
+        rootAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
         onFinished()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .alpha(overlayAlpha.value)
+            .alpha(rootAlpha.value)
             .background(
                 Brush.radialGradient(
-                    listOf(Color(0xFF231D18), Color(0xFF141519))
+                    colors = listOf(Color(0xFF261C14), Color(0xFF141519))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(160.dp)) {
-            val r = (size.minDimension * 0.34f) * ringScale.value
+        Canvas(modifier = Modifier.size(160.dp).scale(ringScale.value)) {
             drawCircle(
-                color = ForgeColors.BlenderOrange.copy(alpha = ringAlpha.value * 0.7f),
-                radius = r,
+                color = ForgeColors.BlenderOrange.copy(alpha = ringAlpha.value),
+                radius = size.minDimension * 0.44f,
+                center = Offset(size.width * 0.5f, size.height * 0.5f),
                 style = Stroke(width = 4.dp.toPx())
             )
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .scale(logoScale.value)
-                .alpha(logoAlpha.value)
+            modifier = Modifier.scale(logoScale.value)
         ) {
             Image(
                 painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
                 contentDescription = "Forge3D",
-                modifier = Modifier
-                    .size(66.dp)
-                    .clip(CircleShape)
+                modifier = Modifier.size(72.dp).clip(CircleShape)
             )
             Text(
                 "Forge3D",
                 color = ForgeColors.TextPrimary,
-                fontSize = 20.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
+            )
+            Text(
+                "Mobile 3D Studio · Phase 1.10",
+                color = ForgeColors.BlenderOrange,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
             )
         }
     }
