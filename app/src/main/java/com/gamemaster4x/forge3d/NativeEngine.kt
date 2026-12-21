@@ -1,0 +1,112 @@
+package com.gamemaster4x.forge3d
+
+import org.json.JSONObject
+
+data class SceneObjectInfo(
+    val id: Int,
+    val name: String,
+    val visible: Boolean,
+    val px: Float, val py: Float, val pz: Float,
+    val rx: Float, val ry: Float, val rz: Float,
+    val sx: Float, val sy: Float, val sz: Float,
+    val cr: Float, val cg: Float, val cb: Float,
+    val tris: Int
+)
+
+data class SceneSnapshot(
+    val selectedId: Int = -1,
+    val totalTris: Int = 0,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val objects: List<SceneObjectInfo> = emptyList()
+) {
+    val selectedObject: SceneObjectInfo? get() = objects.firstOrNull { it.id == selectedId }
+}
+
+object NativeEngine {
+    init {
+        System.loadLibrary("forge3d_native")
+    }
+
+    external fun onSurfaceCreated()
+    external fun onSurfaceChanged(width: Int, height: Int)
+    external fun onDrawFrame()
+
+    external fun orbit(dx: Float, dy: Float)
+    external fun pan(dx: Float, dy: Float)
+    external fun zoom(factor: Float)
+    external fun setCameraPreset(preset: Int)
+
+    external fun tapSelect(normX: Float, normY: Float)
+    external fun dragActiveTool(dx: Float, dy: Float)
+
+    external fun addPrimitive(type: Int): Int
+    external fun duplicateSelected()
+    external fun deleteSelected()
+    external fun selectObjectById(id: Int)
+    external fun toggleObjectVisibility(id: Int)
+
+    external fun setTransform(
+        px: Float, py: Float, pz: Float,
+        rx: Float, ry: Float, rz: Float,
+        sx: Float, sy: Float, sz: Float
+    )
+    external fun setSelectedColor(r: Float, g: Float, b: Float)
+
+    external fun applyExtrude(distance: Float)
+    external fun applyInset(factor: Float)
+    external fun applySubdivide()
+
+    external fun setAppMode(mode: Int)
+    external fun setEditSubMode(subMode: Int)
+    external fun setActiveTool(tool: Int)
+    external fun setShadingMode(mode: Int)
+
+    external fun undo(): Boolean
+    external fun redo(): Boolean
+
+    external fun getSceneStateJson(): String
+    external fun exportOBJ(): String
+    external fun exportF3D(): String
+
+    fun fetchSnapshot(): SceneSnapshot {
+        return try {
+            val root = JSONObject(getSceneStateJson())
+            val arr = root.getJSONArray("objects")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        SceneObjectInfo(
+                            id = o.getInt("id"),
+                            name = o.getString("name"),
+                            visible = o.getBoolean("visible"),
+                            px = o.getDouble("px").toFloat(),
+                            py = o.getDouble("py").toFloat(),
+                            pz = o.getDouble("pz").toFloat(),
+                            rx = o.getDouble("rx").toFloat(),
+                            ry = o.getDouble("ry").toFloat(),
+                            rz = o.getDouble("rz").toFloat(),
+                            sx = o.getDouble("sx").toFloat(),
+                            sy = o.getDouble("sy").toFloat(),
+                            sz = o.getDouble("sz").toFloat(),
+                            cr = o.getDouble("cr").toFloat(),
+                            cg = o.getDouble("cg").toFloat(),
+                            cb = o.getDouble("cb").toFloat(),
+                            tris = o.getInt("tris")
+                        )
+                    )
+                }
+            }
+            SceneSnapshot(
+                selectedId = root.getInt("selectedId"),
+                totalTris = root.getInt("totalTris"),
+                canUndo = root.getBoolean("canUndo"),
+                canRedo = root.getBoolean("canRedo"),
+                objects = list
+            )
+        } catch (_: Throwable) {
+            SceneSnapshot()
+        }
+    }
+}

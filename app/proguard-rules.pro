@@ -1,0 +1,1 @@
+-keep class com.gamemaster4x.forge3d.NativeEngine { *; }
