@@ -75,7 +75,6 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.IMAGE_REF -> Lucide.Image
     ForgeIconType.RENDER_IMAGE -> Lucide.Aperture
     ForgeIconType.FOCUS_TARGET -> Lucide.Crosshair
-    ForgeIconType.WIREFRAME_OVERLAY -> Lucide.Grid3x3
     ForgeIconType.ASSET_CAR -> Lucide.Car
     ForgeIconType.ASSET_TREE -> Lucide.TreePine
     ForgeIconType.ASSET_HOUSE -> Lucide.House
@@ -328,6 +327,14 @@ fun ForgeIcon(
                 drawPath(p, tint, style = thinStroke)
                 drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.80f), s * 0.75f)
                 drawLine(tint, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.82f, h * 0.50f), s * 0.75f)
+            }
+            ForgeIconType.WIREFRAME_OVERLAY -> {
+                drawRoundRect(tint.copy(alpha = 0.14f), Offset(w * 0.15f, h * 0.15f), Size(w * 0.70f, h * 0.70f), CornerRadius(w * 0.08f))
+                drawRoundRect(tint, Offset(w * 0.15f, h * 0.15f), Size(w * 0.70f, h * 0.70f), CornerRadius(w * 0.08f), style = thinStroke)
+                drawLine(tint, Offset(w * 0.38f, h * 0.15f), Offset(w * 0.38f, h * 0.85f), s * 0.72f)
+                drawLine(tint, Offset(w * 0.62f, h * 0.15f), Offset(w * 0.62f, h * 0.85f), s * 0.72f)
+                drawLine(tint, Offset(w * 0.15f, h * 0.38f), Offset(w * 0.85f, h * 0.38f), s * 0.72f)
+                drawLine(tint, Offset(w * 0.15f, h * 0.62f), Offset(w * 0.85f, h * 0.62f), s * 0.72f)
             }
             else -> {}
         }

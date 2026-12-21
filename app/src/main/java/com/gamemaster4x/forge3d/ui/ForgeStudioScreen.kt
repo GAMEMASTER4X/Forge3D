@@ -56,6 +56,13 @@ import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, CAMERAS_WINDOW }
@@ -1803,8 +1810,7 @@ fun ForgeStudioScreen(
                         editingText = if (ch == ".") "0." else ch
                         editingCursor = editingText.length
                         editingFresh = false
-                    } else {
-                        if (ch == "." && editingText.contains(".")) return@FloatingMiniNumpad
+                    } else if (ch != "." || !editingText.contains(".")) {
                         val pos = editingCursor.coerceIn(0, editingText.length)
                         editingText = editingText.substring(0, pos) + ch + editingText.substring(pos)
                         editingCursor = pos + ch.length
@@ -2492,5 +2498,75 @@ private fun CircleIconButton(icon: ForgeIconType, active: Boolean, onClick: () -
         contentAlignment = Alignment.Center
     ) {
         ForgeIcon(icon, if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 13.dp)
+    }
+}
+
+@Composable
+fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
+    val logoScale = remember { Animatable(0.76f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val ringScale = remember { Animatable(0.65f) }
+    val ringAlpha = remember { Animatable(0.85f) }
+    val overlayAlpha = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            logoAlpha.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        }
+        launch {
+            logoScale.animateTo(1.04f, tween(360, easing = FastOutSlowInEasing))
+            logoScale.animateTo(1.0f, tween(180, easing = FastOutSlowInEasing))
+        }
+        launch {
+            ringScale.animateTo(1.75f, tween(650, easing = FastOutSlowInEasing))
+        }
+        launch {
+            ringAlpha.animateTo(0f, tween(650, easing = FastOutSlowInEasing))
+        }
+        delay(680)
+        overlayAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .alpha(overlayAlpha.value)
+            .background(
+                Brush.radialGradient(
+                    listOf(Color(0xFF231D18), Color(0xFF141519))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(160.dp)) {
+            val r = (size.minDimension * 0.34f) * ringScale.value
+            drawCircle(
+                color = ForgeColors.BlenderOrange.copy(alpha = ringAlpha.value * 0.7f),
+                radius = r,
+                style = Stroke(width = 4.dp.toPx())
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .scale(logoScale.value)
+                .alpha(logoAlpha.value)
+        ) {
+            Image(
+                painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
+                contentDescription = "Forge3D",
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+            )
+            Text(
+                "Forge3D",
+                color = ForgeColors.TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
