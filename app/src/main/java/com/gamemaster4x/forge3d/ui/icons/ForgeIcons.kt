@@ -22,7 +22,8 @@ enum class ForgeIconType {
     VERTEX, EDGE, FACE,
     WIREFRAME, SOLID, SHADED, MATCAP,
     UNDO, REDO, ADD, EXPORT, TOOLS, LAYERS, CLOSE, CHECK, CHEVRON_UP,
-    MIRROR, SUBSURF, BOOLEAN_OP, ARRAY, SOLIDIFY, SMOOTH, DISPLACE, EYE, TRASH, DUPLICATE
+    MIRROR, SUBSURF, BOOLEAN_OP, ARRAY, SOLIDIFY, SMOOTH, DISPLACE, EYE, TRASH, DUPLICATE,
+    HOME_RESET, WRENCH, LIGHTBULB, OBJECT_PROPS
 }
 
 @Composable
@@ -287,6 +288,36 @@ fun ForgeIcon(
             ForgeIconType.DUPLICATE -> {
                 drawRoundRect(tint, Offset(w * 0.18f, h * 0.18f), Size(w * 0.44f, h * 0.44f), CornerRadius(w * 0.06f), style = stroke)
                 drawRoundRect(tint, Offset(w * 0.38f, h * 0.38f), Size(w * 0.44f, h * 0.44f), CornerRadius(w * 0.06f), style = stroke)
+            }
+
+            ForgeIconType.HOME_RESET -> {
+                val roof = Path().apply {
+                    moveTo(w * 0.16f, h * 0.48f)
+                    lineTo(w * 0.50f, h * 0.18f)
+                    lineTo(w * 0.84f, h * 0.48f)
+                }
+                drawPath(roof, tint, style = stroke)
+                val body = Path().apply {
+                    moveTo(w * 0.28f, h * 0.46f)
+                    lineTo(w * 0.28f, h * 0.82f)
+                    lineTo(w * 0.72f, h * 0.82f)
+                    lineTo(w * 0.72f, h * 0.46f)
+                }
+                drawPath(body, tint, style = stroke)
+            }
+            ForgeIconType.WRENCH -> {
+                drawLine(tint, Offset(w * 0.24f, h * 0.76f), Offset(w * 0.62f, h * 0.38f), s * 1.35f, StrokeCap.Round)
+                drawArc(tint, 40f, 260f, false, Offset(w * 0.48f, h * 0.14f), Size(w * 0.38f, h * 0.38f), style = stroke)
+            }
+            ForgeIconType.LIGHTBULB -> {
+                drawCircle(tint, w * 0.26f, Offset(w * 0.50f, h * 0.40f), style = stroke)
+                drawLine(tint, Offset(w * 0.38f, h * 0.74f), Offset(w * 0.62f, h * 0.74f), s, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.42f, h * 0.86f), Offset(w * 0.58f, h * 0.86f), s, StrokeCap.Round)
+            }
+            ForgeIconType.OBJECT_PROPS -> {
+                drawRoundRect(tint, Offset(w * 0.24f, h * 0.24f), Size(w * 0.52f, h * 0.52f), CornerRadius(w * 0.08f), style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.08f), Offset(w * 0.50f, h * 0.24f), s, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.76f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), s, StrokeCap.Round)
             }
         }
     }

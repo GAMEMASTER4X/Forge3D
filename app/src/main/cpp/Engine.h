@@ -12,7 +12,7 @@ public:
     ForgeEngine();
     ~ForgeEngine() = default;
 
-    // Lifecycle (called on GL thread)
+    // Lifecycle (GL thread)
     void onSurfaceCreated();
     void onSurfaceChanged(int width, int height);
     void onDrawFrame();
@@ -22,11 +22,13 @@ public:
     void pan(float dx, float dy);
     void zoom(float scaleFactor);
     void resetCamera();
-    void setCameraPreset(int preset); // 0=Persp, 1=Front, 2=Right, 3=Top
+    void setCameraPreset(int preset); // 0=Home Reset, 1=Front(Z), 2=Right(X), 3=Top(Y)
 
-    // Touch interaction
+    // Interactive 3D Gizmo + Touch handling
+    int onTouchDown(float normX, float normY); // returns locked axis: -1=none(orbit), 0=X, 1=Y, 2=Z
+    void onTouchDrag(float dx, float dy);
+    void onTouchUp();
     void tapSelect(float normX, float normY);
-    void dragActiveTool(float dx, float dy);
 
     // Scene operations
     int addPrimitive(int primitiveType);
@@ -34,6 +36,7 @@ public:
     void deleteSelected();
     void selectObjectById(int id);
     void toggleObjectVisibility(int id);
+    void resetSelectedOrigin();
 
     // Transform & Color
     void setTransform(float px, float py, float pz, float rx, float ry, float rz, float sx, float sy, float sz);
@@ -47,7 +50,7 @@ public:
     // Modes & Tools
     void setAppMode(int mode);         // 0=Object, 1=Edit
     void setEditSubMode(int subMode);  // 0=Vertex, 1=Edge, 2=Face
-    void setActiveTool(int tool);      // 0=Select, 1=Move, 2=Rotate, 3=Scale, 4=Extrude, 5=Inset
+    void setActiveTool(int tool);      // 0=Select, 1=Move, 2=Rotate, 3=Scale
     void setShadingMode(int mode);     // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
 
     // Undo / Redo
@@ -68,14 +71,16 @@ private:
     // Camera (Orbit around target_)
     float yaw_ = 42.0f;
     float pitch_ = 28.0f;
-    float distance_ = 5.2f;
+    float distance_ = 5.0f;
     Vec3 target_{0.0f, 0.5f, 0.0f};
 
-    // Modes
+    // Modes & Interactive Gizmo State
     int appMode_ = 0;       // 0=Object, 1=Edit
-    int editSubMode_ = 2;   // 0=Vertex, 1=Edge, 2=Face
-    int activeTool_ = 1;    // 1=Move default
-    int shadingMode_ = 2;   // 2=Shaded default
+    int editSubMode_ = 0;   // 0=Vertex, 1=Edge, 2=Face
+    int activeTool_ = 1;    // 0=Select, 1=Move, 2=Rotate, 3=Scale
+    int shadingMode_ = 2;   // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
+    int activeAxis_ = -1;   // -1=none, 0=X, 1=Y, 2=Z (Active-Axis Isolation!)
+    bool undoPushedForDrag_ = false;
 
     // Scene data
     std::vector<SceneObject> objects_;
@@ -88,7 +93,8 @@ private:
 
     // GL Resources
     GLuint meshProgram_ = 0;
-    GLuint lineProgram_ = 0;
+    GLuint gridProgram_ = 0;
+    GLuint gizmoProgram_ = 0;
     GLuint gridVao_ = 0;
     GLuint gridVbo_ = 0;
     int gridVertexCount_ = 0;
@@ -96,10 +102,15 @@ private:
     void initShaders();
     void initGrid();
     Vec3 getCameraPosition() const;
+    Mat4 getViewProj() const;
     SceneObject* findSelected();
+    float gizmoScaleForOrigin(const Vec3& origin) const;
+    Vec3 projectToScreen(const Vec3& worldPt, const Mat4& vp) const;
+
     void drawGridAndAxes(const Mat4& vp);
     void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
     void drawGizmo(const Vec3& origin, const Mat4& vp);
+    void drawGizmoMesh(const std::vector<float>& verts, const Vec3& color, const Mat4& vp);
 };
 
 } // namespace forge

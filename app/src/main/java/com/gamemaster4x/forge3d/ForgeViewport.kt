@@ -11,7 +11,6 @@ import kotlin.math.hypot
 @SuppressLint("ViewConstructor")
 class ForgeViewport(
     context: Context,
-    private val isTransformDragMode: () -> Boolean,
     private val onSceneMutated: () -> Unit
 ) : GLSurfaceView(context) {
 
@@ -24,6 +23,7 @@ class ForgeViewport(
     private var prevMidY = 0f
     private var moved = false
     private var multiTouch = false
+    private var lockedAxis = -1
 
     init {
         setEGLContextClientVersion(3)
@@ -51,10 +51,18 @@ class ForgeViewport(
                 downX = event.x; downY = event.y
                 moved = false
                 multiTouch = false
+                if (width > 0 && height > 0) {
+                    lockedAxis = NativeEngine.onTouchDown(event.x / width.toFloat(), event.y / height.toFloat())
+                    if (lockedAxis != -1) onSceneMutated()
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.pointerCount >= 2) {
                     multiTouch = true
+                    if (lockedAxis != -1) {
+                        NativeEngine.onTouchUp()
+                        lockedAxis = -1
+                    }
                     prevSpan = span(event)
                     prevMidX = (event.getX(0) + event.getX(1)) * 0.5f
                     prevMidY = (event.getY(0) + event.getY(1)) * 0.5f
@@ -76,24 +84,23 @@ class ForgeViewport(
                 } else if (!multiTouch) {
                     val dx = event.x - prevX
                     val dy = event.y - prevY
-                    if (hypot(event.x - downX, event.y - downY) > 12f) moved = true
+                    if (hypot(event.x - downX, event.y - downY) > 10f) moved = true
                     if (moved) {
-                        if (isTransformDragMode()) {
-                            NativeEngine.dragActiveTool(dx, dy)
-                            onSceneMutated()
-                        } else {
-                            NativeEngine.orbit(dx, dy)
-                        }
+                        NativeEngine.onTouchDrag(dx, dy)
+                        if (lockedAxis != -1) onSceneMutated()
                     }
                     prevX = event.x
                     prevY = event.y
                 }
             }
-            MotionEvent.ACTION_UP -> {
-                if (!moved && !multiTouch && width > 0 && height > 0) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasLocked = lockedAxis != -1
+                NativeEngine.onTouchUp()
+                lockedAxis = -1
+                if (!moved && !multiTouch && !wasLocked && width > 0 && height > 0) {
                     NativeEngine.tapSelect(event.x / width.toFloat(), event.y / height.toFloat())
-                    onSceneMutated()
                 }
+                onSceneMutated()
                 multiTouch = false
             }
         }

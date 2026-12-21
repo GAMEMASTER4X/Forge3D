@@ -15,6 +15,7 @@ data class SceneObjectInfo(
 
 data class SceneSnapshot(
     val selectedId: Int = -1,
+    val activeAxis: Int = -1,
     val totalTris: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -37,14 +38,17 @@ object NativeEngine {
     external fun zoom(factor: Float)
     external fun setCameraPreset(preset: Int)
 
+    external fun onTouchDown(normX: Float, normY: Float): Int
+    external fun onTouchDrag(dx: Float, dy: Float)
+    external fun onTouchUp()
     external fun tapSelect(normX: Float, normY: Float)
-    external fun dragActiveTool(dx: Float, dy: Float)
 
     external fun addPrimitive(type: Int): Int
     external fun duplicateSelected()
     external fun deleteSelected()
     external fun selectObjectById(id: Int)
     external fun toggleObjectVisibility(id: Int)
+    external fun resetSelectedOrigin()
 
     external fun setTransform(
         px: Float, py: Float, pz: Float,
@@ -100,6 +104,7 @@ object NativeEngine {
             }
             SceneSnapshot(
                 selectedId = root.getInt("selectedId"),
+                activeAxis = root.optInt("activeAxis", -1),
                 totalTris = root.getInt("totalTris"),
                 canUndo = root.getBoolean("canUndo"),
                 canRedo = root.getBoolean("canRedo"),
