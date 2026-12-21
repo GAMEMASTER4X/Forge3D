@@ -5,6 +5,7 @@ import org.json.JSONObject
 data class SceneObjectInfo(
     val id: Int,
     val name: String,
+    val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light
     val visible: Boolean,
     val px: Float, val py: Float, val pz: Float,
     val rx: Float, val ry: Float, val rz: Float,
@@ -16,6 +17,8 @@ data class SceneObjectInfo(
 data class SceneSnapshot(
     val selectedId: Int = -1,
     val activeAxis: Int = -1,
+    val activeCameraId: Int = -1,
+    val lightPreset: Int = 0,
     val totalTris: Int = 0,
     val isOrtho: Boolean = false,
     val snapEnabled: Boolean = false,
@@ -24,6 +27,9 @@ data class SceneSnapshot(
     val objects: List<SceneObjectInfo> = emptyList()
 ) {
     val selectedObject: SceneObjectInfo? get() = objects.firstOrNull { it.id == selectedId }
+    val cameras: List<SceneObjectInfo> get() = objects.filter { it.type == 1 }
+    val lights: List<SceneObjectInfo> get() = objects.filter { it.type == 2 }
+    val activeCamera: SceneObjectInfo? get() = objects.firstOrNull { it.id == activeCameraId && it.type == 1 }
 }
 
 object NativeEngine {
@@ -41,6 +47,7 @@ object NativeEngine {
     external fun setCameraPreset(preset: Int)
     external fun setOrtho(ortho: Boolean)
     external fun setSnapEnabled(enabled: Boolean)
+    external fun setActiveCameraView(cameraId: Int)
 
     external fun onTouchDown(normX: Float, normY: Float): Int
     external fun onTouchDrag(dx: Float, dy: Float)
@@ -52,6 +59,7 @@ object NativeEngine {
     external fun importOBJ(objText: String, name: String): Int
     external fun importSTL(data: ByteArray, name: String): Int
     external fun loadF3D(jsonText: String): Boolean
+    external fun renameObject(id: Int, newName: String)
 
     external fun duplicateSelected()
     external fun deleteSelected()
@@ -74,6 +82,7 @@ object NativeEngine {
     external fun setEditSubMode(subMode: Int)
     external fun setActiveTool(tool: Int)
     external fun setShadingMode(mode: Int)
+    external fun setLightPreset(preset: Int)
 
     external fun undo(): Boolean
     external fun redo(): Boolean
@@ -93,6 +102,7 @@ object NativeEngine {
                         SceneObjectInfo(
                             id = o.getInt("id"),
                             name = o.getString("name"),
+                            type = o.optInt("type", 0),
                             visible = o.getBoolean("visible"),
                             px = o.getDouble("px").toFloat(),
                             py = o.getDouble("py").toFloat(),
@@ -114,6 +124,8 @@ object NativeEngine {
             SceneSnapshot(
                 selectedId = root.getInt("selectedId"),
                 activeAxis = root.optInt("activeAxis", -1),
+                activeCameraId = root.optInt("activeCameraId", -1),
+                lightPreset = root.optInt("lightPreset", 0),
                 totalTris = root.getInt("totalTris"),
                 isOrtho = root.optBoolean("isOrtho", false),
                 snapEnabled = root.optBoolean("snapEnabled", false),

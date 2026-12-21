@@ -30,6 +30,7 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_zoom(JNIEnv*, 
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setCameraPreset(JNIEnv*, jobject, jint preset) { engine().setCameraPreset(preset); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setOrtho(JNIEnv*, jobject, jboolean ortho) { engine().setOrtho(ortho == JNI_TRUE); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSnapEnabled(JNIEnv*, jobject, jboolean enabled) { engine().setSnapEnabled(enabled == JNI_TRUE); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setActiveCameraView(JNIEnv*, jobject, jint cameraId) { engine().setActiveCameraView(cameraId); }
 
 JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchDown(JNIEnv*, jobject, jfloat nx, jfloat ny) { return engine().onTouchDown(nx, ny); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchDrag(JNIEnv*, jobject, jfloat dx, jfloat dy) { engine().onTouchDrag(dx, dy); }
@@ -54,6 +55,9 @@ JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_importSTL(JNIE
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_loadF3D(JNIEnv* env, jobject, jstring jsonText) {
     return engine().loadF3D(jstringToStd(env, jsonText)) ? JNI_TRUE : JNI_FALSE;
 }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_renameObject(JNIEnv* env, jobject, jint id, jstring newName) {
+    engine().renameObject(id, jstringToStd(env, newName));
+}
 
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_duplicateSelected(JNIEnv*, jobject) { engine().duplicateSelected(); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_deleteSelected(JNIEnv*, jobject) { engine().deleteSelected(); }
@@ -76,6 +80,7 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setAppMode(JNI
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setEditSubMode(JNIEnv*, jobject, jint subMode) { engine().setEditSubMode(subMode); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setActiveTool(JNIEnv*, jobject, jint tool) { engine().setActiveTool(tool); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setShadingMode(JNIEnv*, jobject, jint mode) { engine().setShadingMode(mode); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setLightPreset(JNIEnv*, jobject, jint preset) { engine().setLightPreset(preset); }
 
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_undo(JNIEnv*, jobject) { return engine().undo() ? JNI_TRUE : JNI_FALSE; }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_redo(JNIEnv*, jobject) { return engine().redo() ? JNI_TRUE : JNI_FALSE; }

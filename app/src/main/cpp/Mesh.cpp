@@ -332,6 +332,48 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
             addBox(obj.vertices, obj.indices, { 0.11f, 0.045f, 0.04f}, {0.085f, 0.045f, 0.13f});
             break;
         }
+        case PrimitiveType::CameraObj: {
+            obj.objectType = 1;
+            obj.position = {0.0f, 1.35f, 3.6f};
+            obj.rotation = {-14.0f, 0.0f, 0.0f};
+            obj.color = {0.36f, 0.42f, 0.52f};
+            // Blender-style 3D Camera body + flared lens hood facing -Z + top orientation triangle
+            addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.18f}, {0.26f, 0.18f, 0.22f});
+            // Lens pyramid facing -Z
+            Vec3 b0{-0.14f,-0.10f,-0.04f}, b1{0.14f,-0.10f,-0.04f}, b2{0.14f,0.10f,-0.04f}, b3{-0.14f,0.10f,-0.04f};
+            Vec3 f0{-0.30f,-0.22f,-0.46f}, f1{0.30f,-0.22f,-0.46f}, f2{0.30f,0.22f,-0.46f}, f3{-0.30f,0.22f,-0.46f};
+            addQuad(obj.vertices, obj.indices, b0, b1, f1, f0);
+            addQuad(obj.vertices, obj.indices, b1, b2, f2, f1);
+            addQuad(obj.vertices, obj.indices, b2, b3, f3, f2);
+            addQuad(obj.vertices, obj.indices, b3, b0, f0, f3);
+            addQuad(obj.vertices, obj.indices, f0, f1, f2, f3);
+            // Top UP arrow triangle (Blender camera marker)
+            Vec3 t0{-0.18f, 0.26f, -0.44f}, t1{0.18f, 0.26f, -0.44f}, t2{0.0f, 0.48f, -0.44f};
+            Vec3 t0b{-0.18f, 0.26f, -0.38f}, t1b{0.18f, 0.26f, -0.38f}, t2b{0.0f, 0.48f, -0.38f};
+            addTri(obj.vertices, obj.indices, t0, t1, t2);
+            addTri(obj.vertices, obj.indices, t1b, t0b, t2b);
+            addQuad(obj.vertices, obj.indices, t0, t0b, t2b, t2);
+            addQuad(obj.vertices, obj.indices, t1, t2, t2b, t1b);
+            addQuad(obj.vertices, obj.indices, t0b, t0, t1, t1b);
+            break;
+        }
+        case PrimitiveType::LightObj: {
+            obj.objectType = 2;
+            obj.position = {2.4f, 3.2f, 2.6f};
+            obj.color = {1.0f, 0.86f, 0.34f};
+            // Glowing 3D octahedron + small base stem
+            Vec3 top{0, 0.32f, 0}, bot{0, -0.32f, 0};
+            Vec3 p0{0.26f, 0, 0}, p1{0, 0, 0.26f}, p2{-0.26f, 0, 0}, p3{0, 0, -0.26f};
+            addTri(obj.vertices, obj.indices, p0, p1, top);
+            addTri(obj.vertices, obj.indices, p1, p2, top);
+            addTri(obj.vertices, obj.indices, p2, p3, top);
+            addTri(obj.vertices, obj.indices, p3, p0, top);
+            addTri(obj.vertices, obj.indices, p1, p0, bot);
+            addTri(obj.vertices, obj.indices, p2, p1, bot);
+            addTri(obj.vertices, obj.indices, p3, p2, bot);
+            addTri(obj.vertices, obj.indices, p0, p3, bot);
+            break;
+        }
     }
     return obj;
 }
@@ -432,7 +474,7 @@ std::string exportSceneToOBJ(const std::vector<SceneObject>& objects) {
     ss << std::fixed << std::setprecision(5);
     uint32_t vOffset = 1;
     for (const auto& obj : objects) {
-        if (!obj.visible) continue;
+        if (!obj.visible || obj.objectType != 0) continue;
         ss << "\no " << obj.name << "\n";
         Mat4 model = obj.getModelMatrix();
         for (const auto& v : obj.vertices) {
@@ -457,6 +499,7 @@ std::string exportSceneToF3D(const std::vector<SceneObject>& objects) {
     for (size_t i = 0; i < objects.size(); ++i) {
         const auto& o = objects[i];
         ss << "{\"id\":" << o.id
+           << ",\"type\":" << o.objectType
            << ",\"name\":\"" << o.name << "\""
            << ",\"visible\":" << (o.visible ? "true" : "false")
            << ",\"pos\":[" << o.position.x << "," << o.position.y << "," << o.position.z << "]"
@@ -622,6 +665,8 @@ bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& o
 
         SceneObject obj;
         // Parse id
+        size_t pType = chunk.find("\"type\":");
+        if (pType != std::string::npos) obj.objectType = std::atoi(chunk.c_str() + pType + 7);
         size_t pId = chunk.find("\"id\":");
         obj.id = (pId != std::string::npos) ? std::atoi(chunk.c_str() + pId + 5) : (maxId + 1);
         maxId = std::max(maxId, obj.id);

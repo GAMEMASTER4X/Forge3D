@@ -36,13 +36,14 @@ in vec3 vNormal;
 in vec3 vWorldPos;
 uniform vec3 uColor;
 uniform vec3 uCamPos;
+uniform vec3 uLightDir;
 uniform int uShadingMode;
-uniform int uPassType; // 0=normal mesh, 1=orange outline, 2=orange vertex dots
-uniform float uOutlineAlpha;
+uniform int uLightPreset; // 0=Studio, 1=Warm Sun, 2=Cool Rim, 3=Soft Ambient
+uniform int uPassType;    // 0=normal mesh, 1=solid orange outline, 2=orange vertex dots
 out vec4 FragColor;
 void main() {
     if (uPassType == 1) {
-        FragColor = vec4(0.96, 0.53, 0.08, uOutlineAlpha); // Sealed Blender Orange Glow
+        FragColor = vec4(0.98, 0.52, 0.06, 1.0); // Single razor-sharp solid Blender Orange outline (zero shadow!)
         return;
     }
     if (uPassType == 2) {
@@ -62,21 +63,39 @@ void main() {
         FragColor = vec4(uColor * hemi, 1.0);
         return;
     }
-    vec3 L1 = normalize(vec3(3.0, 5.5, 4.0));
+
+    vec3 L1 = normalize(uLightDir);
     vec3 L2 = normalize(vec3(-4.0, 2.0, -3.0));
+    vec3 tint = vec3(1.0, 1.0, 1.0);
+    float ambient = 0.26;
+    float keyStrength = 0.70;
+    float rimStrength = (uShadingMode == 3) ? 0.35 : 0.12;
+
+    if (uLightPreset == 1) { // Warm Sun
+        tint = vec3(1.06, 0.96, 0.84);
+        ambient = 0.24;
+        keyStrength = 0.82;
+    } else if (uLightPreset == 2) { // Cool Rim
+        tint = vec3(0.88, 0.96, 1.08);
+        ambient = 0.18;
+        rimStrength = 0.48;
+    } else if (uLightPreset == 3) { // Soft Ambient
+        ambient = 0.52;
+        keyStrength = 0.46;
+    }
+
     float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0) * 0.35;
+    float diff2 = max(dot(N, L2), 0.0) * 0.32;
     vec3 H = normalize(L1 + V);
     float specPower = (uShadingMode == 3) ? 64.0 : 24.0;
     float specStr = (uShadingMode == 3) ? 0.55 : 0.22;
     float spec = pow(max(dot(N, H), 0.0), specPower) * specStr;
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * (uShadingMode == 3 ? 0.35 : 0.12);
-    vec3 col = uColor * (0.26 + diff1 * 0.70 + diff2) + vec3(spec + rim);
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * rimStrength;
+    vec3 col = uColor * tint * (ambient + diff1 * keyStrength + diff2) + vec3(spec + rim);
     FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 )";
 
-// Distance-fading grid shader so edges melt smoothly into charcoal background
 static const char* kGridVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aCol;
@@ -103,7 +122,6 @@ void main() {
 }
 )";
 
-// Solid unlit 3D Gizmo shader with alpha support
 static const char* kGizmoVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 uniform mat4 uVP;
@@ -197,7 +215,6 @@ static void buildSmallCube(std::vector<float>& out, Vec3 c, float h) {
     pushQuad3D(out, p000, p001, p011, p010);
 }
 
-// Phase 1.7 Glitch #2 Fix: Sharper, longer arrowheads (coneLen = 6.0*tubeR, coneR = 2.8*tubeR)
 static void buildCurvedRotateArc(std::vector<float>& out, Vec3 center, Vec3 u, Vec3 v, float radius, float tubeR) {
     const int steps = 16;
     const float startDeg = 18.0f;
@@ -223,7 +240,6 @@ static void buildCurvedRotateArc(std::vector<float>& out, Vec3 center, Vec3 u, V
     buildCone(out, pEnd, pEnd + tEnd * coneLen, coneR, 12);
 }
 
-// Compute smooth averaged vertex normals so inverted-hull orange outline corners are 100% SEALED
 static std::vector<Vertex> buildSmoothNormalVertices(const std::vector<Vertex>& verts) {
     using Key = std::tuple<long long, long long, long long>;
     std::map<Key, Vec3> accum;
@@ -240,7 +256,6 @@ static std::vector<Vertex> buildSmoothNormalVertices(const std::vector<Vertex>& 
     return out;
 }
 
-// Phase 1.7 Glitch #1 Fix: Clean Sharp-Edge Wireframe Builder (skips coplanar internal diagonals!)
 static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) {
     using PosKey = std::tuple<long long, long long, long long>;
     using EdgeKey = std::pair<PosKey, PosKey>;
@@ -319,7 +334,7 @@ void ForgeEngine::onSurfaceCreated() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     initShaders();
     initGrid();
-    LOGI("Forge3D Phase 1.7 OpenGL ES 3.0 initialized");
+    LOGI("Forge3D Phase 1.8 OpenGL ES 3.0 initialized");
 }
 
 void ForgeEngine::onSurfaceChanged(int width, int height) {
@@ -368,7 +383,19 @@ void ForgeEngine::initGrid() {
     glBindVertexArray(0);
 }
 
+const SceneObject* ForgeEngine::findObjectByIdConst(int id) const {
+    for (const auto& o : objects_) {
+        if (o.id == id) return &o;
+    }
+    return nullptr;
+}
+
 Vec3 ForgeEngine::getCameraPosition() const {
+    if (activeCameraId_ != -1) {
+        if (const auto* camObj = findObjectByIdConst(activeCameraId_)) {
+            return camObj->position;
+        }
+    }
     float ry = deg2rad(yaw_);
     float rp = deg2rad(pitch_);
     float cx = distance_ * std::cos(rp) * std::sin(ry);
@@ -380,6 +407,16 @@ Vec3 ForgeEngine::getCameraPosition() const {
 Mat4 ForgeEngine::getViewProj() const {
     float aspect = float(width_) / float(height_);
     Mat4 proj;
+    if (activeCameraId_ != -1) {
+        if (const auto* camObj = findObjectByIdConst(activeCameraId_)) {
+            proj = Mat4::perspective(48.0f, aspect, 0.05f, 150.0f);
+            Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, camObj->rotation, {1, 1, 1});
+            Vec3 forward = rotMat.transformPoint({0.0f, 0.0f, -1.0f}).normalized();
+            Vec3 up = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
+            Mat4 view = Mat4::lookAt(camObj->position, camObj->position + forward, up);
+            return proj * view;
+        }
+    }
     if (isOrtho_) {
         float halfH = distance_ * std::tan(deg2rad(22.5f));
         float halfW = halfH * aspect;
@@ -389,6 +426,20 @@ Mat4 ForgeEngine::getViewProj() const {
     }
     Mat4 view = Mat4::lookAt(getCameraPosition(), target_, {0.0f, 1.0f, 0.0f});
     return proj * view;
+}
+
+Vec3 ForgeEngine::getEffectiveLightDir() const {
+    // If user placed a visible Light object in the scene, use its real 3D position!
+    for (const auto& o : objects_) {
+        if (o.visible && o.objectType == 2) {
+            Vec3 d = o.position;
+            if (d.length() > 0.05f) return d.normalized();
+        }
+    }
+    if (lightPreset_ == 1) return Vec3(5.0f, 4.2f, 2.5f).normalized();
+    if (lightPreset_ == 2) return Vec3(-3.5f, 4.5f, -3.0f).normalized();
+    if (lightPreset_ == 3) return Vec3(1.0f, 6.0f, 1.5f).normalized();
+    return Vec3(3.0f, 5.5f, 4.0f).normalized();
 }
 
 float ForgeEngine::gizmoScaleForOrigin(const Vec3& origin) const {
@@ -422,16 +473,21 @@ void ForgeEngine::onDrawFrame() {
 
     Vec3 camPos = getCameraPosition();
     Mat4 vp = getViewProj();
+    Vec3 lightDir = getEffectiveLightDir();
 
     drawGridAndAxes(vp);
 
     for (const auto& obj : objects_) {
         if (!obj.visible) continue;
-        drawObject(obj, vp, camPos, obj.id == selectedId_);
+        // Don't draw the active Camera mesh while looking through it!
+        if (activeCameraId_ != -1 && obj.id == activeCameraId_) continue;
+        drawObject(obj, vp, camPos, lightDir, obj.id == selectedId_);
     }
 
     if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
-        drawGizmo(sel->position, vp);
+        if (activeCameraId_ == -1 || sel->id != activeCameraId_) {
+            drawGizmo(sel->position, vp);
+        }
     }
 }
 
@@ -444,7 +500,7 @@ void ForgeEngine::drawGridAndAxes(const Mat4& vp) {
     glBindVertexArray(0);
 }
 
-void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected) {
+void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected) {
     if (obj.vertices.empty() || obj.indices.empty()) return;
 
     GLuint vao, vbo, ebo;
@@ -463,9 +519,11 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
     glUniformMatrix4fv(glGetUniformLocation(meshProgram_, "uMVP"), 1, GL_FALSE, mvp.m);
     glUniform3f(glGetUniformLocation(meshProgram_, "uColor"), obj.color.x, obj.color.y, obj.color.z);
     glUniform3f(glGetUniformLocation(meshProgram_, "uCamPos"), camPos.x, camPos.y, camPos.z);
+    glUniform3f(glGetUniformLocation(meshProgram_, "uLightDir"), lightDir.x, lightDir.y, lightDir.z);
     glUniform1i(glGetUniformLocation(meshProgram_, "uShadingMode"), shadingMode_);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uLightPreset"), lightPreset_);
 
-    // Pass 1: 100% SEALED Glowing Blender-Orange Silhouette Outline
+    // Pass 1: Single Razor-Sharp Solid Blender-Orange Outline (NO translucent outer brown shadow!)
     if (isSelected && shadingMode_ != 0) {
         std::vector<Vertex> smoothVerts = buildSmoothNormalVertices(obj.vertices);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -478,22 +536,12 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glEnable(GL_CULL_FACE);
         glCullFace(GL_FRONT);
         glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 1);
-
-        // Soft outer glow halo
-        glDepthMask(GL_FALSE);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineAlpha"), 0.32f);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.048f);
-        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
-
-        // Crisp sealed inner orange border
-        glDepthMask(GL_TRUE);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineAlpha"), 1.0f);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.023f);
+        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.020f);
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
         glDisable(GL_CULL_FACE);
     }
 
-    // Pass 2: Main 3D Object Mesh (or Glitch #1 Fixed Clean Sharp-Edge Wireframe!)
+    // Pass 2: Main 3D Object Mesh (or Sharp-Edge Wireframe)
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, obj.vertices.size() * sizeof(Vertex), obj.vertices.data(), GL_STREAM_DRAW);
     glEnableVertexAttribArray(0);
@@ -503,7 +551,6 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
 
     glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 0);
     glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0f);
-    glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineAlpha"), 1.0f);
 
     if (shadingMode_ == 0) {
         std::vector<uint32_t> wireIdx = buildSharpWireframeIndices(obj);
@@ -520,8 +567,8 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
     }
 
-    // Pass 3: Crisp Orange Vertex Dots in Edit -> Vertex mode
-    if (isSelected && appMode_ == 1 && editSubMode_ == 0) {
+    // Pass 3: Orange Vertex Dots in Edit -> Vertex mode (for Mesh objects)
+    if (isSelected && obj.objectType == 0 && appMode_ == 1 && editSubMode_ == 0) {
         glDisable(GL_DEPTH_TEST);
         glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 2);
         glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.005f);
@@ -564,7 +611,7 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 camDir;
     computeCameraSigns(o, sx, sy, sz, camDir);
 
-    // Phase 1.7 Glitch #3 Fix: Camera-Facing Billboard Center Orientation Ring (never flattens at low pitch!)
+    // Camera-Facing Billboard Center Orientation Ring
     if (activeAxis_ == -1) {
         Vec3 worldUp = (std::abs(camDir.y) < 0.96f) ? Vec3(0.0f, 1.0f, 0.0f) : Vec3(1.0f, 0.0f, 0.0f);
         Vec3 camRight = cross(worldUp, camDir).normalized();
@@ -591,7 +638,6 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 colY = (activeAxis_ == 1) ? Vec3(0.42f, 1.0f, 0.52f) : Vec3(0.22f, 0.80f, 0.36f);
     Vec3 colZ = (activeAxis_ == 2) ? Vec3(0.45f, 0.74f, 1.0f) : Vec3(0.20f, 0.54f, 0.98f);
 
-    // Active-Axis Isolation + Grazing-Angle Auto-Hide
     bool hideX = (activeAxis_ == -1 && std::abs(camDir.x) > 0.90f);
     bool hideY = (activeAxis_ == -1 && std::abs(camDir.y) > 0.90f);
     bool hideZ = (activeAxis_ == -1 && std::abs(camDir.z) > 0.90f);
@@ -601,7 +647,7 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     bool showZ = (activeAxis_ == 2) || (activeAxis_ == -1 && !hideZ);
 
     std::vector<float> vx, vy, vz;
-    if (activeTool_ == 1) { // MOVE
+    if (activeTool_ == 1) {
         if (showX) {
             Vec3 d{sx, 0, 0};
             buildCylinder(vx, o + d * startOff, o + d * shaftEnd, shaftR);
@@ -618,16 +664,15 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
             buildCone(vz, o + d * shaftEnd, o + d * (shaftEnd + headLen), headR);
         }
     } else if (activeTool_ == 2) {
-        // Phase 1.7 Glitch #2 & #4 Fix: Tighter radius (0.78*s) + Edge-on Grazing Auto-Hide!
         float rad = s * 0.78f;
         float tubeR = s * 0.019f;
         bool rShowX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.16f);
         bool rShowY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.16f);
         bool rShowZ = (activeAxis_ == 2) || (activeAxis_ == -1 && std::abs(camDir.z) >= 0.16f);
-        if (rShowX) buildCurvedRotateArc(vx, o, {0, sy, 0}, {0, 0, sz}, rad, tubeR); // Red X in YZ plane
-        if (rShowY) buildCurvedRotateArc(vy, o, {sx, 0, 0}, {0, 0, sz}, rad, tubeR); // Green Y in XZ plane
-        if (rShowZ) buildCurvedRotateArc(vz, o, {sx, 0, 0}, {0, sy, 0}, rad, tubeR); // Blue Z in XY plane
-    } else if (activeTool_ == 3) { // SCALE
+        if (rShowX) buildCurvedRotateArc(vx, o, {0, sy, 0}, {0, 0, sz}, rad, tubeR);
+        if (rShowY) buildCurvedRotateArc(vy, o, {sx, 0, 0}, {0, 0, sz}, rad, tubeR);
+        if (rShowZ) buildCurvedRotateArc(vz, o, {sx, 0, 0}, {0, sy, 0}, rad, tubeR);
+    } else if (activeTool_ == 3) {
         float cubeH = s * 0.072f;
         if (showX) {
             Vec3 d{sx, 0, 0};
@@ -668,6 +713,7 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
     dragAccum_ = 0.0f;
     auto* sel = findSelected();
     if (!sel || !sel->visible || activeTool_ < 1 || activeTool_ > 3) return -1;
+    if (activeCameraId_ != -1 && sel->id == activeCameraId_) return -1;
 
     Mat4 vp = getViewProj();
     Vec3 o = sel->position;
@@ -695,7 +741,6 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
             if (d < bestDist) { bestDist = d; hit = i; }
         }
     } else if (activeTool_ == 2) {
-        // Matches Glitch #2 & #4 Fix: rad = s * 0.78f + skip edge-on hidden arcs!
         float rad = s * 0.78f;
         bool arcHidden[3] = {
             std::abs(camDir.x) < 0.16f,
@@ -730,6 +775,17 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
 void ForgeEngine::onTouchDrag(float dx, float dy) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (activeAxis_ == -1) {
+        if (activeCameraId_ != -1) {
+            // Look-around directly adjusts active scene camera's rotation!
+            for (auto& o : objects_) {
+                if (o.id == activeCameraId_) {
+                    o.rotation.y -= dx * 0.25f;
+                    o.rotation.x = std::clamp(o.rotation.x - dy * 0.22f, -85.0f, 85.0f);
+                    break;
+                }
+            }
+            return;
+        }
         yaw_ -= dx * 0.35f;
         pitch_ = std::clamp(pitch_ + dy * 0.30f, -85.0f, 85.0f);
         return;
@@ -782,12 +838,34 @@ void ForgeEngine::onTouchUp() {
 
 void ForgeEngine::orbit(float dx, float dy) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (activeCameraId_ != -1) {
+        for (auto& o : objects_) {
+            if (o.id == activeCameraId_) {
+                o.rotation.y -= dx * 0.25f;
+                o.rotation.x = std::clamp(o.rotation.x - dy * 0.22f, -85.0f, 85.0f);
+                break;
+            }
+        }
+        return;
+    }
     yaw_ -= dx * 0.35f;
     pitch_ = std::clamp(pitch_ + dy * 0.30f, -85.0f, 85.0f);
 }
 
 void ForgeEngine::pan(float dx, float dy) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (activeCameraId_ != -1) {
+        for (auto& o : objects_) {
+            if (o.id == activeCameraId_) {
+                Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, o.rotation, {1, 1, 1});
+                Vec3 right = rotMat.transformPoint({1.0f, 0.0f, 0.0f}).normalized();
+                Vec3 up = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
+                o.position = o.position - right * (dx * 0.008f) + up * (dy * 0.008f);
+                break;
+            }
+        }
+        return;
+    }
     float ry = deg2rad(yaw_);
     Vec3 right{std::cos(ry), 0.0f, -std::sin(ry)};
     Vec3 up{0.0f, 1.0f, 0.0f};
@@ -798,12 +876,24 @@ void ForgeEngine::pan(float dx, float dy) {
 void ForgeEngine::zoom(float scaleFactor) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (scaleFactor > 0.01f) {
+        if (activeCameraId_ != -1) {
+            for (auto& o : objects_) {
+                if (o.id == activeCameraId_) {
+                    Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, o.rotation, {1, 1, 1});
+                    Vec3 forward = rotMat.transformPoint({0.0f, 0.0f, -1.0f}).normalized();
+                    o.position = o.position + forward * ((scaleFactor - 1.0f) * 2.5f);
+                    break;
+                }
+            }
+            return;
+        }
         distance_ = std::clamp(distance_ / scaleFactor, 1.2f, 45.0f);
     }
 }
 
 void ForgeEngine::resetCamera() {
     std::lock_guard<std::mutex> lock(mutex_);
+    activeCameraId_ = -1;
     yaw_ = 42.0f; pitch_ = 28.0f; distance_ = 5.0f;
     if (auto* sel = findSelected()) target_ = sel->position;
     else target_ = {0.0f, 0.5f, 0.0f};
@@ -812,6 +902,7 @@ void ForgeEngine::resetCamera() {
 void ForgeEngine::setCameraPreset(int preset) {
     if (preset == 0) { resetCamera(); return; }
     std::lock_guard<std::mutex> lock(mutex_);
+    activeCameraId_ = -1;
     if (preset == 1) { yaw_ = 0.0f; pitch_ = 0.0f; }
     else if (preset == 2) { yaw_ = 90.0f; pitch_ = 0.0f; }
     else if (preset == 3) { yaw_ = 0.0f; pitch_ = 85.0f; }
@@ -827,6 +918,19 @@ void ForgeEngine::setSnapEnabled(bool enabled) {
     snapEnabled_ = enabled;
 }
 
+void ForgeEngine::setActiveCameraView(int cameraId) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (cameraId <= 0) {
+        activeCameraId_ = -1;
+        return;
+    }
+    if (const auto* cam = findObjectByIdConst(cameraId); cam && cam->objectType == 1) {
+        activeCameraId_ = cameraId;
+    } else {
+        activeCameraId_ = -1;
+    }
+}
+
 void ForgeEngine::tapSelect(float normX, float normY) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (objects_.empty()) return;
@@ -835,6 +939,7 @@ void ForgeEngine::tapSelect(float normX, float normY) {
     int bestId = -1;
     for (const auto& o : objects_) {
         if (!o.visible) continue;
+        if (activeCameraId_ != -1 && o.id == activeCameraId_) continue;
         Vec3 sp = projectToScreen(o.position, vp);
         float d = std::hypot(sp.x - normX, sp.y - normY);
         if (d < bestDist) { bestDist = d; bestId = o.id; }
@@ -855,6 +960,7 @@ bool ForgeEngine::undo() {
     objects_ = undoStack_.back();
     undoStack_.pop_back();
     if (!findSelected() && !objects_.empty()) selectedId_ = objects_.back().id;
+    if (activeCameraId_ != -1 && !findObjectByIdConst(activeCameraId_)) activeCameraId_ = -1;
     return true;
 }
 
@@ -868,10 +974,11 @@ bool ForgeEngine::redo() {
     return true;
 }
 
-static const char* kPrimitiveNames[20] = {
+static const char* kPrimitiveNames[22] = {
     "Cube", "Sphere", "Cylinder", "Cone", "Plane", "Torus", "Pyramid", "Capsule",
     "Circle2D", "Triangle2D", "Ring2D", "Star2D", "Arch2D", "Hexagon2D",
-    "ToyCar", "PineTree", "CozyHouse", "Rocket", "Chair", "Human"
+    "ToyCar", "PineTree", "CozyHouse", "Rocket", "Chair", "Human",
+    "Camera", "Light"
 };
 
 void ForgeEngine::resetScene(int starterPrimitiveType) {
@@ -880,19 +987,25 @@ void ForgeEngine::resetScene(int starterPrimitiveType) {
     undoStack_.clear();
     redoStack_.clear();
     nextId_ = 1;
+    nextCameraNum_ = 1;
+    nextLightNum_ = 1;
     selectedId_ = -1;
+    activeCameraId_ = -1;
     activeAxis_ = -1;
     yaw_ = 42.0f;
     pitch_ = 28.0f;
     distance_ = 5.0f;
     target_ = {0.0f, 0.5f, 0.0f};
 
-    if (starterPrimitiveType >= 0 && starterPrimitiveType < 20) {
+    if (starterPrimitiveType >= 0 && starterPrimitiveType < 22) {
         int id = nextId_++;
+        std::string nm = kPrimitiveNames[starterPrimitiveType];
+        if (starterPrimitiveType == 20) nm = std::to_string(nextCameraNum_++);
+        else if (starterPrimitiveType == 21) nm = "Light " + std::to_string(nextLightNum_++);
         SceneObject obj = createPrimitive(
             static_cast<PrimitiveType>(starterPrimitiveType),
             id,
-            kPrimitiveNames[starterPrimitiveType]
+            nm
         );
         objects_.push_back(obj);
         selectedId_ = id;
@@ -903,12 +1016,23 @@ void ForgeEngine::resetScene(int starterPrimitiveType) {
 int ForgeEngine::addPrimitive(int primitiveType) {
     std::lock_guard<std::mutex> lock(mutex_);
     pushUndoSnapshot();
-    int idx = std::clamp(primitiveType, 0, 19);
+    int idx = std::clamp(primitiveType, 0, 21);
     int id = nextId_++;
-    std::string nm = std::string(kPrimitiveNames[idx]) + "." + std::to_string(id);
+    std::string nm;
+    if (idx == 20) {
+        // Numbered camera default ("1", "2", "3"...) as requested, manually renameable anytime!
+        nm = "Cam " + std::to_string(nextCameraNum_++);
+    } else if (idx == 21) {
+        nm = "Light " + std::to_string(nextLightNum_++);
+    } else {
+        nm = std::string(kPrimitiveNames[idx]) + "." + std::to_string(id);
+    }
     SceneObject obj = createPrimitive(static_cast<PrimitiveType>(idx), id, nm);
-    if (!objects_.empty()) {
+    if (idx < 20 && !objects_.empty()) {
         obj.position.x = ((id - 1) % 3) * 0.85f - 0.85f;
+    } else if (idx == 20) {
+        // Offset multiple cameras slightly so they don't stack directly on top of each other
+        obj.position.x = (nextCameraNum_ - 2) * 1.4f;
     }
     objects_.push_back(obj);
     selectedId_ = id;
@@ -950,15 +1074,34 @@ bool ForgeEngine::loadF3D(const std::string& jsonText) {
     if (!importSceneFromF3D(jsonText, loaded, newNextId)) return false;
     objects_ = std::move(loaded);
     nextId_ = std::max(newNextId, 1);
+    int camCount = 0, lightCount = 0;
+    for (const auto& o : objects_) {
+        if (o.objectType == 1) camCount++;
+        if (o.objectType == 2) lightCount++;
+    }
+    nextCameraNum_ = camCount + 1;
+    nextLightNum_ = lightCount + 1;
     undoStack_.clear();
     redoStack_.clear();
     activeAxis_ = -1;
+    activeCameraId_ = -1;
     selectedId_ = objects_.empty() ? -1 : objects_.front().id;
     yaw_ = 42.0f;
     pitch_ = 28.0f;
     distance_ = 5.0f;
     target_ = objects_.empty() ? Vec3{0.0f, 0.5f, 0.0f} : objects_.front().position;
     return true;
+}
+
+void ForgeEngine::renameObject(int id, const std::string& newName) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (newName.empty()) return;
+    for (auto& o : objects_) {
+        if (o.id == id) {
+            o.name = newName;
+            break;
+        }
+    }
 }
 
 void ForgeEngine::duplicateSelected() {
@@ -978,6 +1121,7 @@ void ForgeEngine::deleteSelected() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (objects_.empty()) return;
     pushUndoSnapshot();
+    if (selectedId_ == activeCameraId_) activeCameraId_ = -1;
     objects_.erase(std::remove_if(objects_.begin(), objects_.end(),
         [&](const SceneObject& o) { return o.id == selectedId_; }), objects_.end());
     selectedId_ = objects_.empty() ? -1 : objects_.back().id;
@@ -1021,32 +1165,35 @@ void ForgeEngine::setSelectedColor(float r, float g, float b) {
 
 void ForgeEngine::applyExtrude(float distance) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected()) { pushUndoSnapshot(); extrudeTopFace(*sel, distance); }
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); extrudeTopFace(*sel, distance); }
 }
 
 void ForgeEngine::applyInset(float factor) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected()) { pushUndoSnapshot(); insetTopFace(*sel, factor); }
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); insetTopFace(*sel, factor); }
 }
 
 void ForgeEngine::applySubdivide() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected()) { pushUndoSnapshot(); subdivideMesh(*sel); }
+    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); subdivideMesh(*sel); }
 }
 
 void ForgeEngine::setAppMode(int mode) { std::lock_guard<std::mutex> l(mutex_); appMode_ = mode; }
 void ForgeEngine::setEditSubMode(int subMode) { std::lock_guard<std::mutex> l(mutex_); editSubMode_ = subMode; }
 void ForgeEngine::setActiveTool(int tool) { std::lock_guard<std::mutex> l(mutex_); activeTool_ = tool; activeAxis_ = -1; }
 void ForgeEngine::setShadingMode(int mode) { std::lock_guard<std::mutex> l(mutex_); shadingMode_ = mode; }
+void ForgeEngine::setLightPreset(int preset) { std::lock_guard<std::mutex> l(mutex_); lightPreset_ = std::clamp(preset, 0, 3); }
 
 std::string ForgeEngine::getSceneStateJson() {
     std::lock_guard<std::mutex> lock(mutex_);
     int totalTris = 0;
-    for (const auto& o : objects_) if (o.visible) totalTris += o.triangleCount();
+    for (const auto& o : objects_) if (o.visible && o.objectType == 0) totalTris += o.triangleCount();
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(2);
     ss << "{\"selectedId\":" << selectedId_
        << ",\"activeAxis\":" << activeAxis_
+       << ",\"activeCameraId\":" << activeCameraId_
+       << ",\"lightPreset\":" << lightPreset_
        << ",\"totalTris\":" << totalTris
        << ",\"isOrtho\":" << (isOrtho_ ? "true" : "false")
        << ",\"snapEnabled\":" << (snapEnabled_ ? "true" : "false")
@@ -1056,6 +1203,7 @@ std::string ForgeEngine::getSceneStateJson() {
     for (size_t i = 0; i < objects_.size(); ++i) {
         const auto& o = objects_[i];
         ss << "{\"id\":" << o.id
+           << ",\"type\":" << o.objectType
            << ",\"name\":\"" << escapeJson(o.name) << "\""
            << ",\"visible\":" << (o.visible ? "true" : "false")
            << ",\"px\":" << o.position.x << ",\"py\":" << o.position.y << ",\"pz\":" << o.position.z

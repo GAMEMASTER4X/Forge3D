@@ -6,6 +6,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -51,7 +54,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, MESH_TOOLS, CATEGORY_TRAY }
+private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, MESH_TOOLS, CAMERAS_WINDOW }
 private enum class RightWindow { NONE, OBJECT, MODIFIERS, MATERIAL, LIGHT, LAYERS }
 
 @Composable
@@ -75,7 +78,7 @@ fun ForgeStudioScreen(
     var activePopup by remember { mutableStateOf(ActivePopup.NONE) }
     var rightWindow by remember { mutableStateOf(RightWindow.NONE) }
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
-    var categoryTab by remember { mutableStateOf("Modifier") }
+    var toolsTab by remember { mutableStateOf("Modifiers") }
     var libraryTab by remember { mutableStateOf(AssetCategory.LOW_POLY) }
 
     // Custom Forge3D Floating Mini Numpad state
@@ -162,7 +165,22 @@ fun ForgeStudioScreen(
             }
         )
 
-        // 2. Slim Floating Top Bar (Home + Clickable Project Name Pill + Object/Edit + Undo/Redo + Add + Tools + Export)
+        // Subtle Camera Viewfinder Frame when looking through a Scene Camera
+        val activeCam = snapshot.activeCamera
+        if (activeCam != null) {
+            CameraViewfinderOverlay(
+                cameraName = activeCam.name,
+                cameraCount = snapshot.cameras.size,
+                onSwitchCameras = { activePopup = ActivePopup.CAMERAS_WINDOW },
+                onExitCameraView = {
+                    NativeEngine.setActiveCameraView(-1)
+                    refresh()
+                    statusToast = "Exited Camera View"
+                }
+            )
+        }
+
+        // 2. Slim Compact Floating Top Bar (Zero Collision with Top-Right XYZ Capsule)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -170,14 +188,14 @@ fun ForgeStudioScreen(
                 .clip(RoundedCornerShape(14.dp))
                 .background(ForgeColors.PanelDark)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 7.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Back to Home Projects Screen
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(27.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFF23252C))
                     .clickable {
@@ -186,10 +204,10 @@ fun ForgeStudioScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                ForgeIcon(ForgeIconType.ARROW_LEFT, ForgeColors.TextPrimary, 15.dp)
+                ForgeIcon(ForgeIconType.ARROW_LEFT, ForgeColors.TextPrimary, 14.dp)
             }
 
-            // Separate Clickable Project Name Pill (opens Window 3: Project Settings & Backup)
+            // Ultra-Compact Project Name Pill (~4 chars + "..." + Settings gear)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(9.dp))
@@ -202,29 +220,30 @@ fun ForgeStudioScreen(
                     .clickable {
                         activePopup = if (activePopup == ActivePopup.PROJECT_SETTINGS) ActivePopup.NONE else ActivePopup.PROJECT_SETTINGS
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Image(
                     painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
                     contentDescription = "Project",
-                    modifier = Modifier.size(18.dp).clip(CircleShape)
+                    modifier = Modifier.size(17.dp).clip(CircleShape)
                 )
                 Text(
                     text = projectName,
                     color = ForgeColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 112.dp)
+                    modifier = Modifier.widthIn(max = 52.dp)
                 )
                 ForgeIcon(ForgeIconType.SETTINGS, ForgeColors.TextSecondary, 12.dp)
             }
 
             VerticalDividerDot()
 
+            // Object | Edit Mode Switch
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -252,12 +271,9 @@ fun ForgeStudioScreen(
 
             VerticalDividerDot()
 
-            // Separate "+ Add" button opens Window 4: Add to Scene Asset Library!
+            // "+ Add" opens Asset Library + Scene Essentials (Camera & Light)
             ActionChip(ForgeIconType.ADD, "Add", activePopup == ActivePopup.ADD_LIBRARY) {
                 activePopup = if (activePopup == ActivePopup.ADD_LIBRARY) ActivePopup.NONE else ActivePopup.ADD_LIBRARY
-            }
-            ActionChip(ForgeIconType.TOOLS, "Tools", activePopup == ActivePopup.CATEGORY_TRAY) {
-                activePopup = if (activePopup == ActivePopup.CATEGORY_TRAY) ActivePopup.NONE else ActivePopup.CATEGORY_TRAY
             }
             ActionChip(ForgeIconType.EXPORT, "Export", false) {
                 activePopup = ActivePopup.NONE
@@ -265,7 +281,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 3. Top-Right Interactive XYZ Camera Presets + Home Reset + Persp/Ortho + Snap
+        // 3. Top-Right Interactive XYZ Camera Presets + Focus Reset + Persp/Ortho + Snap
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -277,15 +293,16 @@ fun ForgeStudioScreen(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AxisBadge("X", ForgeColors.AxisRed) { NativeEngine.setCameraPreset(2) }
-            AxisBadge("Y", ForgeColors.AxisGreen) { NativeEngine.setCameraPreset(3) }
-            AxisBadge("Z", ForgeColors.AxisBlue) { NativeEngine.setCameraPreset(1) }
+            AxisBadge("X", ForgeColors.AxisRed) { NativeEngine.setCameraPreset(2); refresh() }
+            AxisBadge("Y", ForgeColors.AxisGreen) { NativeEngine.setCameraPreset(3); refresh() }
+            AxisBadge("Z", ForgeColors.AxisBlue) { NativeEngine.setCameraPreset(1); refresh() }
             TopRightIconToggle(
-                icon = ForgeIconType.HOME_RESET,
+                icon = ForgeIconType.CAMERA_RESET,
                 active = false,
                 onClick = {
                     NativeEngine.setCameraPreset(0)
-                    statusToast = "Camera reset"
+                    refresh()
+                    statusToast = "Camera recentered"
                 }
             )
             VerticalDividerDot()
@@ -313,9 +330,9 @@ fun ForgeStudioScreen(
 
         // 4. Edit Mode Sub-Strip (Vertex | Edge | Face)
         AnimatedVisibility(
-            visible = appMode == 1,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
+            visible = appMode == 1 && activeCam == null,
+            enter = fadeIn(tween(160)) + slideInVertically { -it / 2 },
+            exit = fadeOut(tween(130)) + slideOutVertically { -it / 2 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 56.dp)
@@ -377,8 +394,8 @@ fun ForgeStudioScreen(
         // 6. Auto-Collapse Left Flyout: Mesh Tools (3x3 Grid)
         AnimatedVisibility(
             visible = activePopup == ActivePopup.MESH_TOOLS,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 66.dp)
@@ -401,33 +418,7 @@ fun ForgeStudioScreen(
             )
         }
 
-        // 7. Auto-Collapse Top Category Tray
-        AnimatedVisibility(
-            visible = activePopup == ActivePopup.CATEGORY_TRAY,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = if (appMode == 1) 96.dp else 56.dp)
-        ) {
-            CategoryDropdownTray(
-                selectedTab = categoryTab,
-                onSelectTab = { categoryTab = it },
-                onCollapse = { activePopup = ActivePopup.NONE },
-                onToolClicked = { tool ->
-                    activePopup = ActivePopup.NONE
-                    when (tool) {
-                        "Duplicate" -> { NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow() }
-                        "Delete" -> { NativeEngine.deleteSelected(); refresh(); onSaveLocalNow() }
-                        "Subdivide" -> { NativeEngine.applySubdivide(); refresh(); onSaveLocalNow() }
-                        "Save .f3d" -> onRequestBackupF3d()
-                        else -> statusToast = "$tool — scheduled for Phase 2/3"
-                    }
-                }
-            )
-        }
-
-        // 8. RIGHT-SIDE SLIM 5-ICON RAIL
+        // 7. RIGHT-SIDE SLIM 5-ICON RAIL
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -456,19 +447,20 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 9. CLOSABLE MODULAR RIGHT WINDOW
+        // 8. CLOSABLE MODULAR RIGHT WINDOW (Smooth Fade + Scale Animation)
         val sel = snapshot.selectedObject
         AnimatedVisibility(
             visible = rightWindow != RightWindow.NONE,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140)),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 62.dp)
         ) {
+            val panelWidth = if (rightWindow == RightWindow.MODIFIERS) 238.dp else 200.dp
             Column(
                 modifier = Modifier
-                    .width(196.dp)
+                    .width(panelWidth)
                     .clip(RoundedCornerShape(14.dp))
                     .background(ForgeColors.PanelElevated)
                     .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
@@ -482,13 +474,21 @@ fun ForgeStudioScreen(
                 ) {
                     val title = when (rightWindow) {
                         RightWindow.OBJECT -> "Object: ${sel?.name ?: "None"}"
-                        RightWindow.MODIFIERS -> "Modifiers"
+                        RightWindow.MODIFIERS -> "Tools & Modifiers"
                         RightWindow.MATERIAL -> "Material & Color"
-                        RightWindow.LIGHT -> "Viewport Light"
+                        RightWindow.LIGHT -> "Viewport Lighting"
                         RightWindow.LAYERS -> "Layers (${snapshot.objects.size})"
                         RightWindow.NONE -> ""
                     }
-                    Text(title, color = ForgeColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(
+                        title,
+                        color = ForgeColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable {
                         rightWindow = RightWindow.NONE
                     })
@@ -540,35 +540,143 @@ fun ForgeStudioScreen(
                                 onTapValue = { openNumberInput(transformTab, 2) },
                                 onNudge = { d -> applyTransformValue(transformTab, 2, vz + d * step) }
                             )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                CompactChipButton("Reset Origin", Modifier.fillMaxWidth()) {
+                                    NativeEngine.resetSelectedOrigin(); refresh(); onSaveLocalNow()
+                                }
+                            }
+                        } else {
+                            Text("No object selected", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                        }
+                    }
+
+                    RightWindow.MODIFIERS -> {
+                        // Upgraded Tabbed Tools & Modifiers with Icon-Above-Label Tiles
+                        val tabs = listOf("Model", "Modifiers", "Sculpt", "UV")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF1A1B1E))
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            tabs.forEach { tab ->
+                                val active = toolsTab == tab
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                        .clickable { toolsTab = tab }
+                                        .padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        tab,
+                                        color = if (active) Color.White else ForgeColors.TextSecondary,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        val tabItems: List<Triple<ForgeIconType, String, Boolean>> = when (toolsTab) {
+                            "Model" -> listOf(
+                                Triple(ForgeIconType.SUBDIVIDE, "Subdivide", true),
+                                Triple(ForgeIconType.DUPLICATE, "Duplicate", true),
+                                Triple(ForgeIconType.TRASH, "Delete", true),
+                                Triple(ForgeIconType.SAVE, "Save .f3d", true)
+                            )
+                            "Modifiers" -> listOf(
+                                Triple(ForgeIconType.SUBDIVIDE, "Subdivide", true),
+                                Triple(ForgeIconType.MIRROR, "Mirror", false),
+                                Triple(ForgeIconType.SUBSURF, "Subsurf", false),
+                                Triple(ForgeIconType.SOLIDIFY, "Solidify", false),
+                                Triple(ForgeIconType.ARRAY, "Array", false),
+                                Triple(ForgeIconType.BOOLEAN_OP, "Boolean", false)
+                            )
+                            "Sculpt" -> listOf(
+                                Triple(ForgeIconType.SMOOTH, "Draw", false),
+                                Triple(ForgeIconType.DISPLACE, "Grab", false),
+                                Triple(ForgeIconType.SUBSURF, "Inflate", false),
+                                Triple(ForgeIconType.KNIFE, "Crease", false)
+                            )
+                            else -> listOf(
+                                Triple(ForgeIconType.FACE, "Smart UV", false),
+                                Triple(ForgeIconType.SUBDIVIDE, "Box Proj", false),
+                                Triple(ForgeIconType.INSET, "Paint", false)
+                            )
+                        }
+
+                        tabItems.chunked(3).forEach { rowTiles ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                CompactChipButton("Reset Origin") {
-                                    NativeEngine.resetSelectedOrigin(); refresh(); onSaveLocalNow()
-                                }
-                                CompactChipButton("Duplicate") {
-                                    NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow()
-                                }
-                            }
-                        }
-                    }
-                    RightWindow.MODIFIERS -> {
-                        val mods = listOf("Subdivide", "Mirror", "Subsurf", "Solidify", "Array", "Boolean")
-                        mods.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                pair.forEach { m ->
-                                    Box(Modifier.weight(1f)) {
-                                        CompactChipButton(m) {
-                                            if (m == "Subdivide") {
-                                                NativeEngine.applySubdivide(); refresh(); onSaveLocalNow(); statusToast = "Subdivided mesh"
-                                            } else statusToast = "$m — Phase 2"
-                                        }
+                                rowTiles.forEach { (icon, label, isLive) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isLive) Color(0xFF2B2E36) else Color(0xFF212329))
+                                            .border(
+                                                1.dp,
+                                                if (isLive) ForgeColors.PanelBorder else Color(0xFF2C2E35),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                when (label) {
+                                                    "Subdivide" -> {
+                                                        NativeEngine.applySubdivide()
+                                                        refresh(); onSaveLocalNow()
+                                                        statusToast = "Subdivided mesh"
+                                                    }
+                                                    "Duplicate" -> {
+                                                        NativeEngine.duplicateSelected()
+                                                        refresh(); onSaveLocalNow()
+                                                        statusToast = "Duplicated object"
+                                                    }
+                                                    "Delete" -> {
+                                                        NativeEngine.deleteSelected()
+                                                        refresh(); onSaveLocalNow()
+                                                        statusToast = "Deleted object"
+                                                    }
+                                                    "Save .f3d" -> {
+                                                        rightWindow = RightWindow.NONE
+                                                        onRequestBackupF3d()
+                                                    }
+                                                    else -> statusToast = "$label — coming in Phase 2"
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        ForgeIcon(
+                                            icon,
+                                            tint = if (isLive) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                            size = 18.dp
+                                        )
+                                        Text(
+                                            label,
+                                            color = if (isLive) ForgeColors.TextPrimary else ForgeColors.TextSecondary,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
+                                repeat(3 - rowTiles.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
+
                     RightWindow.MATERIAL -> {
                         val palette = listOf(
                             Color(0xFFB8C0CC), Color(0xFFE87D0D), Color(0xFFE5484D), Color(0xFF46A758),
@@ -592,33 +700,92 @@ fun ForgeStudioScreen(
                             }
                         }
                     }
+
                     RightWindow.LIGHT -> {
-                        val presets = listOf("Wireframe" to 0, "Flat Solid" to 1, "Studio Shaded" to 2, "Glossy MatCap" to 3)
-                        presets.forEach { (label, idx) ->
+                        // Real Viewport Lighting Presets (separate from Bottom-Left Shading Modes!)
+                        val presets = listOf(
+                            Triple(0, "Studio Neutral", Color(0xFFE5E7EB)),
+                            Triple(1, "Warm Sun", Color(0xFFFBBF24)),
+                            Triple(2, "Cool Rim", Color(0xFF60A5FA)),
+                            Triple(3, "Soft Ambient", Color(0xFFC4B5FD))
+                        )
+                        presets.forEach { (idx, label, dotColor) ->
+                            val active = snapshot.lightPreset == idx
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (shadingMode == idx) ForgeColors.OrangeSoft else Color(0xFF232429))
-                                    .clickable { shadingMode = idx; NativeEngine.setShadingMode(idx) }
+                                    .background(if (active) ForgeColors.OrangeSoft else Color(0xFF232429))
+                                    .border(
+                                        1.dp,
+                                        if (active) ForgeColors.BlenderOrange else Color.Transparent,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        NativeEngine.setLightPreset(idx)
+                                        refresh()
+                                        statusToast = "Light: $label"
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Text(label, color = if (shadingMode == idx) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 11.sp)
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                                Text(
+                                    label,
+                                    color = if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF2B2E36))
+                                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    NativeEngine.addPrimitive(21)
+                                    refresh(); onSaveLocalNow()
+                                    statusToast = "Added 3D Light"
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            ForgeIcon(ForgeIconType.SCENE_LIGHT, ForgeColors.BlenderOrange, 13.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                "+ Add 3D Light (${snapshot.lights.size})",
+                                color = ForgeColors.TextPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
+
                     RightWindow.LAYERS -> {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactChipButton("Duplicate") { NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow() }
-                            CompactChipButton("Delete") { NativeEngine.deleteSelected(); refresh(); onSaveLocalNow() }
+                            CompactChipButton("Duplicate", Modifier.weight(1f)) {
+                                NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow()
+                            }
+                            CompactChipButton("Delete", Modifier.weight(1f)) {
+                                NativeEngine.deleteSelected(); refresh(); onSaveLocalNow()
+                            }
                         }
                         LazyColumn(
-                            modifier = Modifier.heightIn(max = 150.dp),
+                            modifier = Modifier.heightIn(max = 155.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(snapshot.objects) { obj ->
                                 val isSel = obj.id == snapshot.selectedId
+                                val objIcon = when (obj.type) {
+                                    1 -> ForgeIconType.SCENE_CAMERA
+                                    2 -> ForgeIconType.SCENE_LIGHT
+                                    else -> ForgeIconType.OBJECT_PROPS
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -626,9 +793,14 @@ fun ForgeStudioScreen(
                                         .background(if (isSel) ForgeColors.OrangeSoft else Color.Transparent)
                                         .clickable { NativeEngine.selectObjectById(obj.id); refresh() }
                                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    ForgeIcon(
+                                        objIcon,
+                                        tint = if (isSel) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                        size = 13.dp
+                                    )
                                     Text(
                                         obj.name,
                                         color = if (isSel) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
@@ -654,33 +826,96 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 10. Bottom-Left Viewport Shading Switcher
+        // 9. Bottom-Left Viewport Shading Switcher + Smart Camera View Button
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 10.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(ForgeColors.PanelDark)
-                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(start = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val modes = listOf(ForgeIconType.WIREFRAME, ForgeIconType.SOLID, ForgeIconType.SHADED, ForgeIconType.MATCAP)
-            modes.forEachIndexed { idx, icon ->
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (shadingMode == idx) ForgeColors.OrangeSoft else Color.Transparent)
-                        .clickable { shadingMode = idx; NativeEngine.setShadingMode(idx) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    ForgeIcon(icon, if (shadingMode == idx) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 16.dp)
+            // 4 Shading Balls Capsule
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForgeColors.PanelDark)
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val modes = listOf(ForgeIconType.WIREFRAME, ForgeIconType.SOLID, ForgeIconType.SHADED, ForgeIconType.MATCAP)
+                modes.forEachIndexed { idx, icon ->
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (shadingMode == idx) ForgeColors.OrangeSoft else Color.Transparent)
+                            .clickable { shadingMode = idx; NativeEngine.setShadingMode(idx) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ForgeIcon(icon, if (shadingMode == idx) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 16.dp)
+                    }
+                }
+            }
+
+            // Smart Camera View Button (Next to Shading Balls)
+            val cams = snapshot.cameras
+            val inCamView = snapshot.activeCameraId != -1
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (inCamView) ForgeColors.OrangeSoft else ForgeColors.PanelDark)
+                    .border(
+                        1.dp,
+                        if (inCamView) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .clickable {
+                        when {
+                            cams.isEmpty() -> {
+                                activePopup = ActivePopup.CAMERAS_WINDOW
+                            }
+                            cams.size == 1 -> {
+                                if (inCamView) {
+                                    NativeEngine.setActiveCameraView(-1)
+                                    refresh()
+                                    statusToast = "Exited Camera View"
+                                } else {
+                                    NativeEngine.setActiveCameraView(cams[0].id)
+                                    refresh()
+                                    statusToast = "Camera View: ${cams[0].name}"
+                                }
+                            }
+                            else -> {
+                                activePopup = if (activePopup == ActivePopup.CAMERAS_WINDOW) {
+                                    ActivePopup.NONE
+                                } else {
+                                    ActivePopup.CAMERAS_WINDOW
+                                }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ForgeIcon(
+                    ForgeIconType.CAMERA_VIEW,
+                    tint = if (inCamView) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+                    size = 16.dp
+                )
+                if (cams.size > 1) {
+                    Text(
+                        text = "${cams.size}",
+                        color = if (inCamView) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        // 11. Bottom-Center Interactive X / Y / Z Pill OR Edit-Tool Pill
+        // 10. Bottom-Center Interactive X / Y / Z Pill OR Edit-Tool Pill
         if (activeParamTool != null) {
             Row(
                 modifier = Modifier
@@ -746,12 +981,12 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 12. Floating Mini Numpad
+        // 11. Floating Mini Numpad (Compact 28dp Keys + Smooth Animation)
         val editTarget = editingAxis
         AnimatedVisibility(
             visible = editTarget != null,
-            enter = fadeIn() + slideInVertically { it / 3 },
-            exit = fadeOut() + slideOutVertically { it / 3 },
+            enter = fadeIn(tween(170)) + scaleIn(initialScale = 0.94f, animationSpec = tween(170)),
+            exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.94f, animationSpec = tween(130)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 52.dp)
@@ -802,8 +1037,13 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 13. WINDOW 4: "+ Add" Asset Library Modal (2D Shapes | 3D Shapes | Low-Poly Models + Import File)
-        if (activePopup == ActivePopup.ADD_LIBRARY) {
+        // 12. WINDOW 4: "+ Add" Asset Library Modal (with Top Scene Essentials: Camera & Light)
+        AnimatedVisibility(
+            visible = activePopup == ActivePopup.ADD_LIBRARY,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.95f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.95f, animationSpec = tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             AddToSceneLibraryModal(
                 selectedCategory = libraryTab,
                 onSelectCategory = { libraryTab = it },
@@ -822,8 +1062,13 @@ fun ForgeStudioScreen(
             )
         }
 
-        // 14. WINDOW 3: In-Editor Project Settings & Clear-Data-Safe Backup Modal
-        if (activePopup == ActivePopup.PROJECT_SETTINGS) {
+        // 13. WINDOW 3: In-Editor Project Settings & Clear-Data-Safe Backup Modal
+        AnimatedVisibility(
+            visible = activePopup == ActivePopup.PROJECT_SETTINGS,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.95f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.95f, animationSpec = tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             ProjectSettingsModal(
                 currentName = projectName,
                 objectCount = snapshot.objects.size,
@@ -853,23 +1098,68 @@ fun ForgeStudioScreen(
             )
         }
 
+        // 14. CAMERAS WINDOW: Smart Multi-Camera Switcher + Manual Camera Rename
+        AnimatedVisibility(
+            visible = activePopup == ActivePopup.CAMERAS_WINDOW,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.95f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.95f, animationSpec = tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            CamerasWindowModal(
+                cameras = snapshot.cameras,
+                activeCameraId = snapshot.activeCameraId,
+                onToggleView = { camId, camName ->
+                    val targetId = if (snapshot.activeCameraId == camId) -1 else camId
+                    NativeEngine.setActiveCameraView(targetId)
+                    refresh()
+                    activePopup = ActivePopup.NONE
+                    statusToast = if (targetId == -1) "Exited Camera View" else "Camera View: $camName"
+                },
+                onRenameCamera = { camId, newName ->
+                    NativeEngine.renameObject(camId, newName)
+                    refresh()
+                    onSaveLocalNow()
+                    statusToast = "Renamed camera to $newName"
+                },
+                onSelectCamera = { camId ->
+                    NativeEngine.selectObjectById(camId)
+                    refresh()
+                    activePopup = ActivePopup.NONE
+                },
+                onAddCamera = {
+                    NativeEngine.addPrimitive(20)
+                    refresh()
+                    onSaveLocalNow()
+                    statusToast = "Added new Camera"
+                },
+                onDismiss = { activePopup = ActivePopup.NONE }
+            )
+        }
+
         // Subtle Status Toast
-        if (statusToast != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 50.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ForgeColors.PanelElevated)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text(statusToast!!, color = ForgeColors.TextPrimary, fontSize = 11.sp)
+        AnimatedVisibility(
+            visible = statusToast != null,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 50.dp)
+        ) {
+            if (statusToast != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ForgeColors.PanelElevated)
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(statusToast!!, color = ForgeColors.TextPrimary, fontSize = 11.sp)
+                }
             }
         }
 
         // 15. Bottom-Right Subtle HUD
-        val projLabel = if (isOrtho) "Ortho" else "Persp"
+        val projLabel = if (activeCam != null) "Cam: ${activeCam.name}" else if (isOrtho) "Ortho" else "Persp"
         val snapLabel = if (snapEnabled) " | Snap" else ""
         Text(
             text = "Grid: 0.5m | $projLabel$snapLabel | Tris: ${snapshot.totalTris}",
@@ -882,7 +1172,289 @@ fun ForgeStudioScreen(
     }
 }
 
-// WINDOW 4: Add to Scene Asset Library Modal
+// Camera Viewfinder Overlay when actively looking through a Scene Camera
+@Composable
+private fun BoxScope.CameraViewfinderOverlay(
+    cameraName: String,
+    cameraCount: Int,
+    onSwitchCameras: () -> Unit,
+    onExitCameraView: () -> Unit
+) {
+    // Subtle corner viewfinder brackets
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val marginX = 72.dp.toPx()
+        val marginY = 58.dp.toPx()
+        val cornerLen = 20.dp.toPx()
+        val strokeW = 2.dp.toPx()
+        val c = ForgeColors.BlenderOrange.copy(alpha = 0.75f)
+        val left = marginX
+        val right = size.width - marginX
+        val top = marginY
+        val bottom = size.height - marginY
+
+        // Top-Left
+        drawLine(c, Offset(left, top), Offset(left + cornerLen, top), strokeW)
+        drawLine(c, Offset(left, top), Offset(left, top + cornerLen), strokeW)
+        // Top-Right
+        drawLine(c, Offset(right, top), Offset(right - cornerLen, top), strokeW)
+        drawLine(c, Offset(right, top), Offset(right, top + cornerLen), strokeW)
+        // Bottom-Left
+        drawLine(c, Offset(left, bottom), Offset(left + cornerLen, bottom), strokeW)
+        drawLine(c, Offset(left, bottom), Offset(left, bottom - cornerLen), strokeW)
+        // Bottom-Right
+        drawLine(c, Offset(right, bottom), Offset(right - cornerLen, bottom), strokeW)
+        drawLine(c, Offset(right, bottom), Offset(right, bottom - cornerLen), strokeW)
+    }
+
+    // Floating Camera Active Indicator Pill
+    Row(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xE81C1D22))
+            .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(ForgeColors.BlenderOrange))
+        Text(
+            text = "CAM: $cameraName",
+            color = ForgeColors.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = if (cameraCount > 1) "Cameras" else "Manage",
+            color = ForgeColors.BlenderOrange,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(ForgeColors.OrangeSoft)
+                .clickable { onSwitchCameras() }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+        Text(
+            text = "Exit",
+            color = ForgeColors.TextSecondary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF2B2D35))
+                .clickable { onExitCameraView() }
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+// CAMERAS WINDOW: Smart Multi-Camera Switcher + Inline Manual Rename
+@Composable
+private fun CamerasWindowModal(
+    cameras: List<SceneObjectInfo>,
+    activeCameraId: Int,
+    onToggleView: (camId: Int, camName: String) -> Unit,
+    onRenameCamera: (camId: Int, newName: String) -> Unit,
+    onSelectCamera: (camId: Int) -> Unit,
+    onAddCamera: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var renamingId by remember { mutableStateOf<Int?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(380.dp)
+                .heightIn(max = 320.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ForgeColors.PanelElevated)
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ForgeIcon(ForgeIconType.CAMERA_VIEW, ForgeColors.BlenderOrange, 18.dp)
+                    Text(
+                        "Scene Cameras (${cameras.size})",
+                        color = ForgeColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ForgeColors.OrangeSoft)
+                            .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(8.dp))
+                            .clickable { onAddCamera() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ForgeIcon(ForgeIconType.ADD, ForgeColors.BlenderOrange, 13.dp)
+                        Text("Add Camera", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 17.dp, Modifier.clickable { onDismiss() })
+                }
+            }
+
+            if (cameras.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1E2026))
+                        .padding(vertical = 22.dp, horizontal = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.SCENE_CAMERA, ForgeColors.TextSecondary, 28.dp)
+                    Text("No Cameras in Scene", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Add a 3D Camera to frame shots and switch viewpoints anytime.",
+                        color = ForgeColors.TextSecondary,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(cameras, key = { it.id }) { cam ->
+                        val isActive = cam.id == activeCameraId
+                        val isRenaming = renamingId == cam.id
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (isActive) ForgeColors.OrangeSoft else Color(0xFF212329))
+                                .border(
+                                    1.dp,
+                                    if (isActive) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
+                                    RoundedCornerShape(11.dp)
+                                )
+                                .clickable { if (!isRenaming) onSelectCamera(cam.id) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ForgeIcon(
+                                ForgeIconType.SCENE_CAMERA,
+                                tint = if (isActive) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                size = 16.dp
+                            )
+
+                            if (isRenaming) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF15161A))
+                                        .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(7.dp))
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    BasicTextField(
+                                        value = renameText,
+                                        onValueChange = { if (it.length <= 24) renameText = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                        cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(ForgeColors.BlenderOrange)
+                                        .clickable {
+                                            val clean = renameText.trim()
+                                            if (clean.isNotEmpty()) {
+                                                onRenameCamera(cam.id, clean)
+                                            }
+                                            renamingId = null
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ForgeIcon(ForgeIconType.CHECK, Color.White, 14.dp)
+                                }
+                            } else {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        cam.name,
+                                        color = if (isActive) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        String.format(Locale.US, "Pos: %.1f, %.1f, %.1f", cam.px, cam.py, cam.pz),
+                                        color = ForgeColors.TextSecondary,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+
+                                // Manual Rename Pencil Button
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(Color(0xFF2B2E36))
+                                        .clickable {
+                                            renamingId = cam.id
+                                            renameText = cam.name
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ForgeIcon(ForgeIconType.PENCIL, ForgeColors.TextSecondary, 13.dp)
+                                }
+
+                                // 1-Tap Switch / Exit Camera View Button
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isActive) ForgeColors.BlenderOrange else Color(0xFF2D303A))
+                                        .clickable { onToggleView(cam.id, cam.name) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        if (isActive) "Exit" else "View",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// WINDOW 4: Add to Scene Asset Library Modal (with Top Scene Essentials: Camera & Light)
 @Composable
 private fun AddToSceneLibraryModal(
     selectedCategory: AssetCategory,
@@ -900,24 +1472,70 @@ private fun AddToSceneLibraryModal(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 470.dp, max = 580.dp)
-                .heightIn(max = 350.dp)
+                .widthIn(min = 480.dp, max = 590.dp)
+                .heightIn(max = 365.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ForgeColors.PanelElevated)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
                 .clickable(enabled = false) {}
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Add to Scene", color = ForgeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Add to Scene", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 18.dp, Modifier.clickable { onDismiss() })
             }
 
+            // TOP-OF-LIBRARY: Scene Essentials (Camera & Light)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AssetCatalog.sceneEssentials.forEach { essential ->
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF24262E))
+                            .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                            .clickable { onPickAsset(essential.typeId, essential.name) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ForgeColors.OrangeSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ForgeIcon(essential.icon, ForgeColors.BlenderOrange, 17.dp)
+                        }
+                        Column {
+                            Text(
+                                "+ ${essential.name}",
+                                color = ForgeColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                essential.subtitle,
+                                color = ForgeColors.TextSecondary,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Category Tabs + Import File CTA
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -974,8 +1592,8 @@ private fun AddToSceneLibraryModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 items(assets) { item ->
                     Column(
@@ -984,21 +1602,21 @@ private fun AddToSceneLibraryModal(
                             .background(Color(0xFF212329))
                             .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
                             .clickable { onPickAsset(item.typeId, item.name) }
-                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
                                 .background(ForgeColors.OrangeSoft),
                             contentAlignment = Alignment.Center
                         ) {
-                            ForgeIcon(item.icon, ForgeColors.BlenderOrange, 21.dp)
+                            ForgeIcon(item.icon, ForgeColors.BlenderOrange, 19.dp)
                         }
-                        Text(item.name, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(item.subtitle, color = ForgeColors.TextSecondary, fontSize = 10.sp)
+                        Text(item.name, color = ForgeColors.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(item.subtitle, color = ForgeColors.TextSecondary, fontSize = 9.5.sp)
                     }
                 }
             }
@@ -1273,12 +1891,12 @@ private fun FloatingMiniNumpad(
 
     Column(
         modifier = Modifier
-            .width(242.dp)
+            .width(236.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF522242A))
             .border(1.dp, Color(0xFF3E414B), RoundedCornerShape(16.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1298,20 +1916,20 @@ private fun FloatingMiniNumpad(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(9.dp))
                 .background(Color(0xFF15161A))
-                .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = textValue.ifEmpty { "0" },
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text(unit, color = axisColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(unit, color = axisColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
 
         Row(
@@ -1326,7 +1944,7 @@ private fun FloatingMiniNumpad(
                         .background(Color(0xFF2D3038))
                         .border(1.dp, Color(0xFF3E414B), RoundedCornerShape(7.dp))
                         .clickable { onPreset(raw) }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 3.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(lbl, color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
@@ -1358,7 +1976,7 @@ private fun FloatingMiniNumpad(
             Box(
                 modifier = Modifier
                     .weight(2f)
-                    .height(32.dp)
+                    .height(28.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(ForgeColors.BlenderOrange)
                     .clickable { onApply() },
@@ -1379,7 +1997,7 @@ private fun NumpadKey(
 ) {
     Box(
         modifier = modifier
-            .height(32.dp)
+            .height(28.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (isSecondary) Color(0xFF343740) else Color(0xFF2A2C33))
             .border(1.dp, Color(0xFF3C3F49), RoundedCornerShape(8.dp))
@@ -1389,7 +2007,7 @@ private fun NumpadKey(
         Text(
             text = label,
             color = if (isSecondary) ForgeColors.TextSecondary else Color.White,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
@@ -1502,114 +2120,18 @@ private fun MeshToolsPopup(onClose: () -> Unit, onSelectTool: (String) -> Unit) 
 }
 
 @Composable
-private fun CategoryDropdownTray(
-    selectedTab: String,
-    onSelectTab: (String) -> Unit,
-    onCollapse: () -> Unit,
-    onToolClicked: (String) -> Unit
-) {
-    val tabs = listOf("Model", "Sculpt", "Modifier", "UV", "Material")
-    val toolsByTab = mapOf(
-        "Model" to listOf(
-            ForgeIconType.DUPLICATE to "Duplicate",
-            ForgeIconType.SUBDIVIDE to "Subdivide",
-            ForgeIconType.TRASH to "Delete",
-            ForgeIconType.SAVE to "Save .f3d"
-        ),
-        "Sculpt" to listOf(
-            ForgeIconType.SMOOTH to "Draw",
-            ForgeIconType.DISPLACE to "Grab",
-            ForgeIconType.SUBSURF to "Inflate",
-            ForgeIconType.KNIFE to "Crease"
-        ),
-        "Modifier" to listOf(
-            ForgeIconType.MIRROR to "Mirror",
-            ForgeIconType.SUBSURF to "Subsurf",
-            ForgeIconType.BOOLEAN_OP to "Boolean",
-            ForgeIconType.ARRAY to "Array",
-            ForgeIconType.SOLIDIFY to "Solidify",
-            ForgeIconType.SMOOTH to "Smooth",
-            ForgeIconType.DISPLACE to "Displace"
-        ),
-        "UV" to listOf(
-            ForgeIconType.FACE to "Smart UV",
-            ForgeIconType.SUBDIVIDE to "Box Proj",
-            ForgeIconType.INSET to "Paint"
-        ),
-        "Material" to listOf(
-            ForgeIconType.SHADED to "PBR Base",
-            ForgeIconType.MATCAP to "Metallic",
-            ForgeIconType.SOLID to "Emission"
-        )
-    )
-
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(ForgeColors.PanelElevated)
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            tabs.forEach { tab ->
-                val active = tab == selectedTab
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
-                        .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        tab,
-                        color = if (active) Color.White else ForgeColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            (toolsByTab[selectedTab] ?: emptyList()).forEach { (icon, label) ->
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onToolClicked(label) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    ForgeIcon(icon, ForgeColors.TextPrimary, 18.dp)
-                    Text(label, color = ForgeColors.TextSecondary, fontSize = 10.sp)
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.25f)
-                .clickable { onCollapse() },
-            contentAlignment = Alignment.Center
-        ) {
-            ForgeIcon(ForgeIconType.CHEVRON_UP, ForgeColors.TextSecondary, 14.dp)
-        }
-    }
-}
-
-@Composable
 private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) ForgeColors.OrangeSoft else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
             color = if (selected) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
     }
@@ -1649,7 +2171,7 @@ private fun ToolRailButton(icon: ForgeIconType, selected: Boolean, onClick: () -
 private fun MiniIconButton(icon: ForgeIconType, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(26.dp)
+            .size(25.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
@@ -1657,7 +2179,7 @@ private fun MiniIconButton(icon: ForgeIconType, enabled: Boolean, onClick: () ->
         ForgeIcon(
             icon,
             tint = if (enabled) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
-            size = 15.dp
+            size = 14.5.dp
         )
     }
 }
@@ -1674,15 +2196,15 @@ private fun ActionChip(icon: ForgeIconType, label: String, highlight: Boolean, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        ForgeIcon(icon, if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 14.dp)
+        ForgeIcon(icon, if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 13.5.dp)
         Text(label, color = if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 11.sp)
     }
 }
 
 @Composable
-private fun CompactChipButton(label: String, onClick: () -> Unit) {
+private fun CompactChipButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF32343B))
             .clickable { onClick() }

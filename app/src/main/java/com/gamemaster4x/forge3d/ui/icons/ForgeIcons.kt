@@ -30,7 +30,8 @@ enum class ForgeIconType {
     PERSP_ORTHO,
     // Official Lucide UI & Studio Icons
     UNDO, REDO, ADD, EXPORT, IMPORT, TOOLS, LAYERS, CLOSE, CHECK, CHEVRON_UP,
-    EYE, TRASH, DUPLICATE, HOME_RESET, WRENCH, LIGHTBULB, OBJECT_PROPS, SNAP_MAGNET,
+    EYE, TRASH, DUPLICATE, HOME_RESET, CAMERA_RESET, CAMERA_VIEW, SCENE_CAMERA, SCENE_LIGHT,
+    WRENCH, LIGHTBULB, OBJECT_PROPS, SNAP_MAGNET,
     SETTINGS, MORE_VERT, FOLDER_OPEN, SAVE, PENCIL, ARROW_LEFT, SHIELD_CHECK, SHARE,
     // Asset Library Lucide Icons
     ASSET_CAR, ASSET_TREE, ASSET_HOUSE, ASSET_ROCKET, ASSET_CHAIR, ASSET_HUMAN,
@@ -52,6 +53,10 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.TRASH -> Lucide.Trash2
     ForgeIconType.DUPLICATE -> Lucide.Copy
     ForgeIconType.HOME_RESET -> Lucide.House
+    ForgeIconType.CAMERA_RESET -> Lucide.LocateFixed
+    ForgeIconType.CAMERA_VIEW -> Lucide.Video
+    ForgeIconType.SCENE_CAMERA -> Lucide.Camera
+    ForgeIconType.SCENE_LIGHT -> Lucide.Sun
     ForgeIconType.WRENCH -> Lucide.Wrench
     ForgeIconType.LIGHTBULB -> Lucide.Lightbulb
     ForgeIconType.OBJECT_PROPS -> Lucide.Box

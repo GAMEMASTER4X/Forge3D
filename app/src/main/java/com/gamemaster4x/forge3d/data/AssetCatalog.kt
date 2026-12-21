@@ -3,6 +3,7 @@ package com.gamemaster4x.forge3d.data
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 
 enum class AssetCategory(val title: String) {
+    SCENE("Scene"),
     SHAPES_3D("3D Shapes"),
     SHAPES_2D("2D Shapes"),
     LOW_POLY("Low-Poly Models")
@@ -17,6 +18,12 @@ data class ForgeAssetItem(
 )
 
 object AssetCatalog {
+    // Featured right at the top of "+ Add" Library for instant 1-tap Camera & Light placement
+    val sceneEssentials: List<ForgeAssetItem> = listOf(
+        ForgeAssetItem(20, "Camera", AssetCategory.SCENE, ForgeIconType.SCENE_CAMERA, "3D Viewpoint"),
+        ForgeAssetItem(21, "Light", AssetCategory.SCENE, ForgeIconType.SCENE_LIGHT, "Dynamic Lamp")
+    )
+
     val allAssets: List<ForgeAssetItem> = listOf(
         // 3D Shapes (0..7)
         ForgeAssetItem(0, "Cube", AssetCategory.SHAPES_3D, ForgeIconType.OBJECT_PROPS, "12 Tris"),
@@ -46,5 +53,6 @@ object AssetCatalog {
     )
 
     fun byCategory(category: AssetCategory): List<ForgeAssetItem> =
-        allAssets.filter { it.category == category }
+        if (category == AssetCategory.SCENE) sceneEssentials
+        else allAssets.filter { it.category == category }
 }

@@ -23,22 +23,24 @@ public:
     void pan(float dx, float dy);
     void zoom(float scaleFactor);
     void resetCamera();
-    void setCameraPreset(int preset); // 0=Home Reset, 1=Front(Z), 2=Right(X), 3=Top(Y)
+    void setCameraPreset(int preset); // 0=Recenter Reset, 1=Front(Z), 2=Right(X), 3=Top(Y)
     void setOrtho(bool ortho);
     void setSnapEnabled(bool enabled);
+    void setActiveCameraView(int cameraId); // -1 = Free Viewport, >0 = Look through Camera object
 
     // Interactive 3D Gizmo + Touch handling
-    int onTouchDown(float normX, float normY); // returns locked axis: -1=none(orbit), 0=X, 1=Y, 2=Z
+    int onTouchDown(float normX, float normY);
     void onTouchDrag(float dx, float dy);
     void onTouchUp();
     void tapSelect(float normX, float normY);
 
     // Scene operations
-    void resetScene(int starterPrimitiveType); // -1 = empty scene, 0..19 = spawn starter asset
-    int addPrimitive(int primitiveType);       // 0..19 (3D shapes, 2D shapes, Low-Poly models)
+    void resetScene(int starterPrimitiveType); // -1 = empty scene, 0..21 = spawn starter asset
+    int addPrimitive(int primitiveType);       // 0..21 (3D, 2D, Low-Poly, Camera, Light)
     int importOBJ(const std::string& objText, const std::string& name);
     int importSTL(const uint8_t* data, size_t size, const std::string& name);
     bool loadF3D(const std::string& jsonText);
+    void renameObject(int id, const std::string& newName);
     void duplicateSelected();
     void deleteSelected();
     void selectObjectById(int id);
@@ -59,6 +61,7 @@ public:
     void setEditSubMode(int subMode);  // 0=Vertex, 1=Edge, 2=Face
     void setActiveTool(int tool);      // 0=Select, 1=Move, 2=Rotate, 3=Scale
     void setShadingMode(int mode);     // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
+    void setLightPreset(int preset);   // 0=Studio, 1=Warm Sun, 2=Cool Rim, 3=Soft Ambient
 
     // Undo / Redo
     void pushUndoSnapshot();
@@ -82,13 +85,15 @@ private:
     Vec3 target_{0.0f, 0.5f, 0.0f};
     bool isOrtho_ = false;
     bool snapEnabled_ = false;
+    int activeCameraId_ = -1; // -1 = Free Orbit Camera, >0 = Scene Camera Object ID
 
     // Modes & Interactive Gizmo State
     int appMode_ = 0;       // 0=Object, 1=Edit
     int editSubMode_ = 0;   // 0=Vertex, 1=Edge, 2=Face
     int activeTool_ = 1;    // 0=Select, 1=Move, 2=Rotate, 3=Scale
     int shadingMode_ = 2;   // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
-    int activeAxis_ = -1;   // -1=none, 0=X, 1=Y, 2=Z (Active-Axis Isolation!)
+    int lightPreset_ = 0;   // 0=Studio, 1=Warm Sun, 2=Cool Rim, 3=Soft Ambient
+    int activeAxis_ = -1;
     bool undoPushedForDrag_ = false;
     float dragAccum_ = 0.0f;
     Vec3 dragStartPos_{0.0f, 0.0f, 0.0f};
@@ -100,6 +105,8 @@ private:
     std::vector<SceneObject> objects_;
     int selectedId_ = 1;
     int nextId_ = 1;
+    int nextCameraNum_ = 1;
+    int nextLightNum_ = 1;
 
     // Undo/Redo stacks
     std::vector<std::vector<SceneObject>> undoStack_;
@@ -117,13 +124,15 @@ private:
     void initGrid();
     Vec3 getCameraPosition() const;
     Mat4 getViewProj() const;
+    Vec3 getEffectiveLightDir() const;
     SceneObject* findSelected();
+    const SceneObject* findObjectByIdConst(int id) const;
     float gizmoScaleForOrigin(const Vec3& origin) const;
     Vec3 projectToScreen(const Vec3& worldPt, const Mat4& vp) const;
     void computeCameraSigns(const Vec3& origin, float& sx, float& sy, float& sz, Vec3& camDir) const;
 
     void drawGridAndAxes(const Mat4& vp);
-    void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
+    void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected);
     void drawGizmo(const Vec3& origin, const Mat4& vp);
     void drawGizmoMesh(const std::vector<float>& verts, const Vec3& color, float alpha, const Mat4& vp, GLenum mode = GL_TRIANGLES);
 };

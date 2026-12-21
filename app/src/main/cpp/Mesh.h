@@ -34,11 +34,15 @@ enum class PrimitiveType {
     CozyHouse = 16,
     Rocket = 17,
     Chair = 18,
-    LowPolyHuman = 19
+    LowPolyHuman = 19,
+    // Scene Essentials (20-21)
+    CameraObj = 20,
+    LightObj = 21
 };
 
 struct SceneObject {
     int id = 0;
+    int objectType = 0; // 0=Mesh, 1=Camera, 2=Light
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
