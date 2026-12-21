@@ -511,6 +511,33 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
     return obj;
 }
 
+SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH, const std::vector<uint8_t>& rgba) {
+    SceneObject obj;
+    obj.id = id;
+    obj.objectType = 3; // 3D Ground Reference Image Plane
+    obj.name = name;
+    obj.position = {0.0f, 0.0f, 0.015f}; // Lies cleanly on 3D XY Ground Grid
+    obj.rotation = {0.0f, 0.0f, 0.0f};
+    obj.scale = {1.0f, 1.0f, 1.0f};
+    obj.color = {1.0f, 1.0f, 1.0f};
+    obj.alpha = 0.96f;
+    obj.textureWidth = imgW;
+    obj.textureHeight = imgH;
+    obj.textureRgba = rgba;
+
+    float aspect = (imgH > 0) ? (static_cast<float>(imgW) / static_cast<float>(imgH)) : 1.0f;
+    aspect = std::clamp(aspect, 0.35f, 3.0f);
+    float halfH = 1.15f;
+    float halfW = halfH * aspect;
+    obj.planeHalfW = halfW;
+    obj.planeHalfH = halfH;
+
+    // Double-sided thin 0.01m slab in XY plane so rotation upright (Rx=90) is visible from both front & back!
+    addBox(obj.vertices, obj.indices, {0.0f, 0.0f, 0.0f}, {halfW, halfH, 0.005f});
+    recomputeFlatNormals(obj);
+    return obj;
+}
+
 void recomputeFlatNormals(SceneObject& obj) {
     for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
         auto& va = obj.vertices[obj.indices[i]];
