@@ -11,7 +11,8 @@ import kotlin.math.hypot
 @SuppressLint("ViewConstructor")
 class ForgeViewport(
     context: Context,
-    private val onSceneMutated: () -> Unit
+    private val onSceneMutated: () -> Unit,
+    private val onViewportTouchDown: () -> Unit = {}
 ) : GLSurfaceView(context) {
 
     private var prevX = 0f
@@ -47,6 +48,7 @@ class ForgeViewport(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                onViewportTouchDown()
                 prevX = event.x; prevY = event.y
                 downX = event.x; downY = event.y
                 moved = false

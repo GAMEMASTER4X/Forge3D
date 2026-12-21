@@ -18,6 +18,8 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_orbit(JNIEnv*,
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_pan(JNIEnv*, jobject, jfloat dx, jfloat dy) { engine().pan(dx, dy); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_zoom(JNIEnv*, jobject, jfloat factor) { engine().zoom(factor); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setCameraPreset(JNIEnv*, jobject, jint preset) { engine().setCameraPreset(preset); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setOrtho(JNIEnv*, jobject, jboolean ortho) { engine().setOrtho(ortho == JNI_TRUE); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSnapEnabled(JNIEnv*, jobject, jboolean enabled) { engine().setSnapEnabled(enabled == JNI_TRUE); }
 
 JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchDown(JNIEnv*, jobject, jfloat nx, jfloat ny) { return engine().onTouchDown(nx, ny); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchDrag(JNIEnv*, jobject, jfloat dx, jfloat dy) { engine().onTouchDrag(dx, dy); }

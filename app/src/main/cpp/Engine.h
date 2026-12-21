@@ -23,6 +23,8 @@ public:
     void zoom(float scaleFactor);
     void resetCamera();
     void setCameraPreset(int preset); // 0=Home Reset, 1=Front(Z), 2=Right(X), 3=Top(Y)
+    void setOrtho(bool ortho);
+    void setSnapEnabled(bool enabled);
 
     // Interactive 3D Gizmo + Touch handling
     int onTouchDown(float normX, float normY); // returns locked axis: -1=none(orbit), 0=X, 1=Y, 2=Z
@@ -73,6 +75,8 @@ private:
     float pitch_ = 28.0f;
     float distance_ = 5.0f;
     Vec3 target_{0.0f, 0.5f, 0.0f};
+    bool isOrtho_ = false;
+    bool snapEnabled_ = false;
 
     // Modes & Interactive Gizmo State
     int appMode_ = 0;       // 0=Object, 1=Edit
@@ -81,6 +85,11 @@ private:
     int shadingMode_ = 2;   // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
     int activeAxis_ = -1;   // -1=none, 0=X, 1=Y, 2=Z (Active-Axis Isolation!)
     bool undoPushedForDrag_ = false;
+    float dragAccum_ = 0.0f;
+    Vec3 dragStartPos_{0.0f, 0.0f, 0.0f};
+    Vec3 dragStartRot_{0.0f, 0.0f, 0.0f};
+    Vec3 dragStartScl_{1.0f, 1.0f, 1.0f};
+    float dragAxisSign_ = 1.0f;
 
     // Scene data
     std::vector<SceneObject> objects_;
@@ -106,11 +115,12 @@ private:
     SceneObject* findSelected();
     float gizmoScaleForOrigin(const Vec3& origin) const;
     Vec3 projectToScreen(const Vec3& worldPt, const Mat4& vp) const;
+    void computeCameraSigns(const Vec3& origin, float& sx, float& sy, float& sz, Vec3& camDir) const;
 
     void drawGridAndAxes(const Mat4& vp);
     void drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
     void drawGizmo(const Vec3& origin, const Mat4& vp);
-    void drawGizmoMesh(const std::vector<float>& verts, const Vec3& color, const Mat4& vp);
+    void drawGizmoMesh(const std::vector<float>& verts, const Vec3& color, float alpha, const Mat4& vp, GLenum mode = GL_TRIANGLES);
 };
 
 } // namespace forge

@@ -1,10 +1,14 @@
 package com.gamemaster4x.forge3d.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,19 +18,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -35,6 +39,7 @@ import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class ActivePopup { NONE, ADD_MENU, MESH_TOOLS, CATEGORY_TRAY }
@@ -50,22 +55,34 @@ fun ForgeStudioScreen(
     var editSubMode by remember { mutableIntStateOf(0) }    // 0=Vertex, 1=Edge, 2=Face
     var activeTool by remember { mutableIntStateOf(1) }     // 0=Select, 1=Move, 2=Rotate, 3=Scale
     var shadingMode by remember { mutableIntStateOf(2) }    // 0=Wire, 1=Solid, 2=Shaded, 3=MatCap
+    var isOrtho by remember { mutableStateOf(false) }
+    var snapEnabled by remember { mutableStateOf(false) }
     var activePopup by remember { mutableStateOf(ActivePopup.NONE) }
-    var rightWindow by remember { mutableStateOf(RightWindow.NONE) } // Closable Modular Right Windows!
+    var rightWindow by remember { mutableStateOf(RightWindow.NONE) }
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
     var categoryTab by remember { mutableStateOf("Modifier") }
 
-    // Manual numeric keypad dialog state (tap X, Y, or Z to type exact number!)
-    var editingAxis by remember { mutableStateOf<Triple<String, Int, Int>?>(null) } // (label, mode 0=Pos/1=Rot/2=Scl, axis 0=X/1=Y/2=Z)
+    // Custom Forge3D Floating Mini Numpad state (mode 0=Pos/1=Rot/2=Scl, axis 0=X/1=Y/2=Z)
+    var editingAxis by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var editingText by remember { mutableStateOf("") }
+    var editingFresh by remember { mutableStateOf(true) }
 
     // Edit-mode contextual bottom pill state (Extrude / Inset)
     var activeParamTool by remember { mutableStateOf<String?>(null) }
     var paramValue by remember { mutableFloatStateOf(0.35f) }
     var statusToast by remember { mutableStateOf<String?>(null) }
 
+    // Fast ~0.85s Opening Animation #1: Orange Pulse & Reveal
+    var showSplash by remember { mutableStateOf(true) }
+
     fun refresh() {
         snapshot = NativeEngine.fetchSnapshot()
+    }
+
+    fun closeAllFloatingPanels() {
+        if (activePopup != ActivePopup.NONE) activePopup = ActivePopup.NONE
+        if (rightWindow != RightWindow.NONE) rightWindow = RightWindow.NONE
+        if (editingAxis != null) editingAxis = null
     }
 
     fun openNumberInput(modeIdx: Int, axisIdx: Int) {
@@ -79,6 +96,7 @@ fun ForgeStudioScreen(
         }
         editingAxis = Triple("$modeName $axisName", modeIdx, axisIdx)
         editingText = String.format(Locale.US, "%.2f", curVal)
+        editingFresh = true
     }
 
     fun applyTransformValue(modeIdx: Int, axisIdx: Int, newVal: Float) {
@@ -111,13 +129,14 @@ fun ForgeStudioScreen(
             .fillMaxSize()
             .background(ForgeColors.BgCharcoal)
     ) {
-        // 1. Full-Screen C++ OpenGL ES 3.0 Viewport
+        // 1. Full-Screen C++ OpenGL ES 3.0 Viewport with Tap-Outside Auto-Close!
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 ForgeViewport(
                     context = ctx,
-                    onSceneMutated = { refresh() }
+                    onSceneMutated = { refresh() },
+                    onViewportTouchDown = { closeAllFloatingPanels() }
                 )
             }
         )
@@ -186,7 +205,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 3. Top-Right Interactive XYZ Camera Presets + Home Camera Reset Button!
+        // 3. Top-Right Interactive XYZ Camera Presets + Home Reset + Persp/Ortho + Snap!
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -201,23 +220,38 @@ fun ForgeStudioScreen(
             AxisBadge("X", ForgeColors.AxisRed) { NativeEngine.setCameraPreset(2) }
             AxisBadge("Y", ForgeColors.AxisGreen) { NativeEngine.setCameraPreset(3) }
             AxisBadge("Z", ForgeColors.AxisBlue) { NativeEngine.setCameraPreset(1) }
-            Box(
-                modifier = Modifier
-                    .size(25.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF2D2E35))
-                    .border(1.dp, ForgeColors.TextSecondary.copy(alpha = 0.6f), CircleShape)
-                    .clickable {
-                        NativeEngine.setCameraPreset(0)
-                        statusToast = "Camera reset"
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                ForgeIcon(ForgeIconType.HOME_RESET, ForgeColors.TextPrimary, 14.dp)
-            }
+            TopRightIconToggle(
+                icon = ForgeIconType.HOME_RESET,
+                active = false,
+                onClick = {
+                    NativeEngine.setCameraPreset(0)
+                    statusToast = "Camera reset"
+                }
+            )
+            VerticalDividerDot()
+            TopRightIconToggle(
+                icon = ForgeIconType.PERSP_ORTHO,
+                active = isOrtho,
+                onClick = {
+                    isOrtho = !isOrtho
+                    NativeEngine.setOrtho(isOrtho)
+                    refresh()
+                    statusToast = if (isOrtho) "Orthographic view" else "Perspective view"
+                }
+            )
+            TopRightIconToggle(
+                icon = ForgeIconType.SNAP_MAGNET,
+                active = snapEnabled,
+                onClick = {
+                    snapEnabled = !snapEnabled
+                    NativeEngine.setSnapEnabled(snapEnabled)
+                    refresh()
+                    statusToast = if (snapEnabled) "Snap ON (0.5m / 15°)" else "Snap OFF"
+                }
+            )
         }
 
-        // 4. Edit Mode Sub-Strip (Vertex | Edge | Face)
+        // 4. Edit Mode Sub-Strip (Visual 3D Cube Icons: Vertex | Edge | Face)
         AnimatedVisibility(
             visible = appMode == 1,
             enter = fadeIn() + slideInVertically { -it / 2 },
@@ -390,7 +424,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 10. CLOSABLE MODULAR RIGHT WINDOW (Opens beside right rail, closes cleanly with ×!)
+        // 10. CLOSABLE MODULAR RIGHT WINDOW (Auto-closes on tap-outside or ×)
         val sel = snapshot.selectedObject
         AnimatedVisibility(
             visible = rightWindow != RightWindow.NONE,
@@ -409,7 +443,6 @@ fun ForgeStudioScreen(
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Window Header with × close button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -432,7 +465,6 @@ fun ForgeStudioScreen(
                 when (rightWindow) {
                     RightWindow.OBJECT -> {
                         if (sel != null) {
-                            // Pos | Rot | Scl Tabs
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -613,7 +645,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 12. BOTTOM-CENTER INTERACTIVE MANUAL X / Y / Z PILL (Move, Rotate, Scale) OR Edit-Tool Pill!
+        // 12. BOTTOM-CENTER INTERACTIVE MANUAL X / Y / Z PILL OR Edit-Tool Pill!
         if (activeParamTool != null) {
             Row(
                 modifier = Modifier
@@ -648,7 +680,7 @@ fun ForgeStudioScreen(
                 ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 16.dp, Modifier.clickable { activeParamTool = null })
             }
         } else if (sel != null && activeTool in 1..3) {
-            val modeIdx = activeTool - 1 // 0=Move, 1=Rotate, 2=Scale
+            val modeIdx = activeTool - 1
             val toolTitle = when (modeIdx) { 0 -> "Move"; 1 -> "Rotate"; else -> "Scale" }
             val unit = when (modeIdx) { 0 -> "m"; 1 -> "°"; else -> "×" }
             val vx = when (modeIdx) { 0 -> sel.px; 1 -> sel.rx; else -> sel.sx }
@@ -667,24 +699,80 @@ fun ForgeStudioScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(toolTitle, color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                ManualAxisPill("X", vx, unit, ForgeColors.AxisRed, snapshot.activeAxis == 0) {
+                ManualAxisPill("X", vx, unit, ForgeColors.AxisRed, snapshot.activeAxis == 0 || editingAxis?.third == 0) {
                     openNumberInput(modeIdx, 0)
                 }
-                ManualAxisPill("Y", vy, unit, ForgeColors.AxisGreen, snapshot.activeAxis == 1) {
+                ManualAxisPill("Y", vy, unit, ForgeColors.AxisGreen, snapshot.activeAxis == 1 || editingAxis?.third == 1) {
                     openNumberInput(modeIdx, 1)
                 }
-                ManualAxisPill("Z", vz, unit, ForgeColors.AxisBlue, snapshot.activeAxis == 2) {
+                ManualAxisPill("Z", vz, unit, ForgeColors.AxisBlue, snapshot.activeAxis == 2 || editingAxis?.third == 2) {
                     openNumberInput(modeIdx, 2)
                 }
             }
         }
 
-        // Subtle Status Toast (top-center above edit strip or bottom-center)
+        // 13. CUSTOM FORGE3D FLOATING MINI NUMPAD (Replaces dark Material AlertDialog!)
+        val editTarget = editingAxis
+        AnimatedVisibility(
+            visible = editTarget != null,
+            enter = fadeIn() + slideInVertically { it / 3 },
+            exit = fadeOut() + slideOutVertically { it / 3 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 52.dp)
+        ) {
+            if (editTarget != null) {
+                FloatingMiniNumpad(
+                    title = editTarget.first,
+                    modeIdx = editTarget.second,
+                    axisIdx = editTarget.third,
+                    textValue = editingText,
+                    onDigit = { ch ->
+                        if (editingFresh) {
+                            editingText = if (ch == ".") "0." else ch
+                            editingFresh = false
+                        } else {
+                            if (ch == "." && editingText.contains(".")) return@FloatingMiniNumpad
+                            if (editingText.length < 9) editingText += ch
+                        }
+                    },
+                    onToggleSign = {
+                        editingFresh = false
+                        editingText = if (editingText.startsWith("-")) editingText.drop(1)
+                        else if (editingText == "0" || editingText.isEmpty()) "-" else "-$editingText"
+                    },
+                    onBackspace = {
+                        editingFresh = false
+                        editingText = if (editingText.length > 1) editingText.dropLast(1) else "0"
+                    },
+                    onClear = {
+                        editingText = "0"
+                        editingFresh = true
+                    },
+                    onPreset = { presetVal ->
+                        editingText = presetVal
+                        editingFresh = true
+                        presetVal.toFloatOrNull()?.let { v ->
+                            applyTransformValue(editTarget.second, editTarget.third, v)
+                        }
+                    },
+                    onApply = {
+                        editingText.toFloatOrNull()?.let { v ->
+                            applyTransformValue(editTarget.second, editTarget.third, v)
+                        }
+                        editingAxis = null
+                    },
+                    onClose = { editingAxis = null }
+                )
+            }
+        }
+
+        // Subtle Status Toast
         if (statusToast != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 48.dp)
+                    .padding(bottom = 50.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(ForgeColors.PanelElevated)
                     .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
@@ -694,9 +782,11 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 13. Bottom-Right Subtle HUD
+        // 14. Bottom-Right Subtle HUD (Dynamic Persp/Ortho + Snap + Tris)
+        val projLabel = if (isOrtho) "Ortho" else "Persp"
+        val snapLabel = if (snapEnabled) " | Snap" else ""
         Text(
-            text = "Grid: 0.5m | Persp | Tris: ${snapshot.totalTris}",
+            text = "Grid: 0.5m | $projLabel$snapLabel | Tris: ${snapshot.totalTris}",
             color = ForgeColors.TextSecondary,
             fontSize = 11.sp,
             modifier = Modifier
@@ -704,40 +794,263 @@ fun ForgeStudioScreen(
                 .padding(end = 14.dp, bottom = 12.dp)
         )
 
-        // 14. Manual Exact Number Entry Dialog (when tapping X / Y / Z)
-        val editTarget = editingAxis
-        if (editTarget != null) {
-            AlertDialog(
-                onDismissRequest = { editingAxis = null },
-                containerColor = ForgeColors.PanelElevated,
-                titleContentColor = ForgeColors.TextPrimary,
-                title = { Text("Set ${editTarget.first}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
-                text = {
-                    OutlinedTextField(
-                        value = editingText,
-                        onValueChange = { editingText = it },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        label = { Text("Value", color = ForgeColors.TextSecondary) }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        editingText.toFloatOrNull()?.let { v ->
-                            applyTransformValue(editTarget.second, editTarget.third, v)
-                        }
-                        editingAxis = null
-                    }) {
-                        Text("Apply", color = ForgeColors.BlenderOrange, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { editingAxis = null }) {
-                        Text("Cancel", color = ForgeColors.TextSecondary)
-                    }
-                }
+        // 15. Fast ~0.85s Opening Animation #1: Orange Pulse & Reveal!
+        if (showSplash) {
+            OrangePulseSplashOverlay(onFinished = { showSplash = false })
+        }
+    }
+}
+
+@Composable
+private fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
+    val logoScale = remember { Animatable(0.76f) }
+    val pulseScale = remember { Animatable(0.65f) }
+    val pulseAlpha = remember { Animatable(0.85f) }
+    val textAlpha = remember { Animatable(0f) }
+    val overlayAlpha = remember { Animatable(1f) }
+
+    LaunchedEffect(Unit) {
+        launch { logoScale.animateTo(1.0f, tween(340, easing = FastOutSlowInEasing)) }
+        launch { pulseScale.animateTo(2.1f, tween(580, easing = FastOutSlowInEasing)) }
+        launch { pulseAlpha.animateTo(0f, tween(580, easing = FastOutSlowInEasing)) }
+        launch {
+            delay(110)
+            textAlpha.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+        }
+        delay(620)
+        overlayAlpha.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .alpha(overlayAlpha.value)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF231D18), Color(0xFF16171B))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        // Expanding Blender-Orange pulse ring
+        Canvas(modifier = Modifier.size(130.dp).scale(pulseScale.value)) {
+            drawCircle(
+                color = ForgeColors.BlenderOrange.copy(alpha = pulseAlpha.value * 0.45f),
+                radius = size.minDimension * 0.48f,
+                style = Stroke(width = 4.dp.toPx())
+            )
+            drawCircle(
+                color = ForgeColors.BlenderOrange.copy(alpha = pulseAlpha.value * 0.16f),
+                radius = size.minDimension * 0.44f
             )
         }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Image(
+                painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
+                contentDescription = "Forge3D Logo",
+                modifier = Modifier
+                    .size(84.dp)
+                    .scale(logoScale.value)
+                    .clip(CircleShape)
+            )
+            Column(
+                modifier = Modifier.alpha(textAlpha.value),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Forge3D",
+                    color = ForgeColors.TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "MOBILE 3D STUDIO",
+                    color = ForgeColors.BlenderOrange,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingMiniNumpad(
+    title: String,
+    modeIdx: Int,
+    axisIdx: Int,
+    textValue: String,
+    onDigit: (String) -> Unit,
+    onToggleSign: () -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onPreset: (String) -> Unit,
+    onApply: () -> Unit,
+    onClose: () -> Unit
+) {
+    val axisColor = when (axisIdx) {
+        0 -> ForgeColors.AxisRed
+        1 -> ForgeColors.AxisGreen
+        else -> ForgeColors.AxisBlue
+    }
+    val unit = when (modeIdx) { 0 -> "m"; 1 -> "°"; else -> "×" }
+    val presets = when (modeIdx) {
+        0 -> listOf("0" to "0", "0.5" to "0.5", "1" to "1", "2" to "2")
+        1 -> listOf("0°" to "0", "45°" to "45", "90°" to "90", "180°" to "180")
+        else -> listOf("0.5×" to "0.5", "1×" to "1", "2×" to "2", "3×" to "3")
+    }
+
+    Column(
+        modifier = Modifier
+            .width(242.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xF522242A))
+            .border(1.dp, Color(0xFF3E414B), RoundedCornerShape(16.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(axisColor))
+                Text(title, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { onClose() })
+        }
+
+        // High-Contrast Bright White Readout Box
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF15161A))
+                .border(1.dp, axisColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = textValue.ifEmpty { "0" },
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(unit, color = axisColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        // 1-Tap Quick Presets Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            presets.forEach { (lbl, raw) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0xFF2D3038))
+                        .border(1.dp, Color(0xFF3E414B), RoundedCornerShape(7.dp))
+                        .clickable { onPreset(raw) }
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // 4x4 Compact Keypad
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            NumpadKey("7", Modifier.weight(1f)) { onDigit("7") }
+            NumpadKey("8", Modifier.weight(1f)) { onDigit("8") }
+            NumpadKey("9", Modifier.weight(1f)) { onDigit("9") }
+            NumpadKey("⌫", Modifier.weight(1f), isSecondary = true) { onBackspace() }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            NumpadKey("4", Modifier.weight(1f)) { onDigit("4") }
+            NumpadKey("5", Modifier.weight(1f)) { onDigit("5") }
+            NumpadKey("6", Modifier.weight(1f)) { onDigit("6") }
+            NumpadKey("C", Modifier.weight(1f), isSecondary = true) { onClear() }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            NumpadKey("1", Modifier.weight(1f)) { onDigit("1") }
+            NumpadKey("2", Modifier.weight(1f)) { onDigit("2") }
+            NumpadKey("3", Modifier.weight(1f)) { onDigit("3") }
+            NumpadKey("±", Modifier.weight(1f), isSecondary = true) { onToggleSign() }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            NumpadKey("0", Modifier.weight(1f)) { onDigit("0") }
+            NumpadKey(".", Modifier.weight(1f)) { onDigit(".") }
+            Box(
+                modifier = Modifier
+                    .weight(2f)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ForgeColors.BlenderOrange)
+                    .clickable { onApply() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Apply", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumpadKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    isSecondary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSecondary) Color(0xFF343740) else Color(0xFF2A2C33))
+            .border(1.dp, Color(0xFF3C3F49), RoundedCornerShape(8.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (isSecondary) ForgeColors.TextSecondary else Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun TopRightIconToggle(icon: ForgeIconType, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(25.dp)
+            .clip(CircleShape)
+            .background(if (active) ForgeColors.OrangeSoft else Color(0xFF2D2E35))
+            .border(
+                1.dp,
+                if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary.copy(alpha = 0.55f),
+                CircleShape
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        ForgeIcon(icon, if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 14.dp)
     }
 }
 
@@ -952,7 +1265,7 @@ private fun SubModeChip(icon: ForgeIconType, label: String, selected: Boolean, o
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        ForgeIcon(icon, if (selected) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
+        ForgeIcon(icon, if (selected) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 15.dp)
         Text(label, color = if (selected) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 11.sp)
     }
 }

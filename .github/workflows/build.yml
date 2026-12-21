@@ -35,5 +35,5 @@ jobs:
       - name: Upload Forge3D Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Forge3D-Phase1.5-Debug-APK
+          name: Forge3D-Phase1.6-Debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk

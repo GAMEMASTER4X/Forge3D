@@ -17,6 +17,8 @@ data class SceneSnapshot(
     val selectedId: Int = -1,
     val activeAxis: Int = -1,
     val totalTris: Int = 0,
+    val isOrtho: Boolean = false,
+    val snapEnabled: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val objects: List<SceneObjectInfo> = emptyList()
@@ -37,6 +39,8 @@ object NativeEngine {
     external fun pan(dx: Float, dy: Float)
     external fun zoom(factor: Float)
     external fun setCameraPreset(preset: Int)
+    external fun setOrtho(ortho: Boolean)
+    external fun setSnapEnabled(enabled: Boolean)
 
     external fun onTouchDown(normX: Float, normY: Float): Int
     external fun onTouchDrag(dx: Float, dy: Float)
@@ -106,6 +110,8 @@ object NativeEngine {
                 selectedId = root.getInt("selectedId"),
                 activeAxis = root.optInt("activeAxis", -1),
                 totalTris = root.getInt("totalTris"),
+                isOrtho = root.optBoolean("isOrtho", false),
+                snapEnabled = root.optBoolean("snapEnabled", false),
                 canUndo = root.getBoolean("canUndo"),
                 canRedo = root.getBoolean("canRedo"),
                 objects = list

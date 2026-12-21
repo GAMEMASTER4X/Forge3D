@@ -52,6 +52,18 @@ struct Mat4 {
         return r;
     }
 
+    static Mat4 ortho(float left, float right, float bottom, float top, float nearZ, float farZ) {
+        Mat4 r = identity();
+        r.m[0] = 2.0f / (right - left);
+        r.m[5] = 2.0f / (top - bottom);
+        r.m[10] = -2.0f / (farZ - nearZ);
+        r.m[12] = -(right + left) / (right - left);
+        r.m[13] = -(top + bottom) / (top - bottom);
+        r.m[14] = -(farZ + nearZ) / (farZ - nearZ);
+        r.m[15] = 1.0f;
+        return r;
+    }
+
     static Mat4 lookAt(const Vec3& eye, const Vec3& center, const Vec3& up) {
         Vec3 f = (center - eye).normalized();
         Vec3 s = cross(f, up).normalized();
