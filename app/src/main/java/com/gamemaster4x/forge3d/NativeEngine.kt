@@ -47,7 +47,12 @@ object NativeEngine {
     external fun onTouchUp()
     external fun tapSelect(normX: Float, normY: Float)
 
+    external fun resetScene(starterType: Int)
     external fun addPrimitive(type: Int): Int
+    external fun importOBJ(objText: String, name: String): Int
+    external fun importSTL(data: ByteArray, name: String): Int
+    external fun loadF3D(jsonText: String): Boolean
+
     external fun duplicateSelected()
     external fun deleteSelected()
     external fun selectObjectById(id: Int)

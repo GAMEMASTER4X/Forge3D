@@ -15,9 +15,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,14 +31,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.gamemaster4x.forge3d.*
+import com.gamemaster4x.forge3d.data.AssetCatalog
+import com.gamemaster4x.forge3d.data.AssetCategory
 import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
@@ -42,13 +51,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private enum class ActivePopup { NONE, ADD_MENU, MESH_TOOLS, CATEGORY_TRAY }
+private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, MESH_TOOLS, CATEGORY_TRAY }
 private enum class RightWindow { NONE, OBJECT, MODIFIERS, MATERIAL, LIGHT, LAYERS }
 
 @Composable
 fun ForgeStudioScreen(
+    projectName: String,
+    sceneVersion: Int,
+    onBackHome: () -> Unit,
+    onRenameProject: (String) -> Unit,
+    onSaveLocalNow: () -> Unit,
     onRequestExportObj: () -> Unit,
-    onRequestExportF3d: () -> Unit
+    onRequestBackupF3d: () -> Unit,
+    onRequestImportFile: () -> Unit
 ) {
     var snapshot by remember { mutableStateOf(NativeEngine.fetchSnapshot()) }
     var appMode by remember { mutableIntStateOf(0) }        // 0=Object, 1=Edit
@@ -61,22 +76,24 @@ fun ForgeStudioScreen(
     var rightWindow by remember { mutableStateOf(RightWindow.NONE) }
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
     var categoryTab by remember { mutableStateOf("Modifier") }
+    var libraryTab by remember { mutableStateOf(AssetCategory.LOW_POLY) }
 
-    // Custom Forge3D Floating Mini Numpad state (mode 0=Pos/1=Rot/2=Scl, axis 0=X/1=Y/2=Z)
+    // Custom Forge3D Floating Mini Numpad state
     var editingAxis by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var editingText by remember { mutableStateOf("") }
     var editingFresh by remember { mutableStateOf(true) }
 
-    // Edit-mode contextual bottom pill state (Extrude / Inset)
+    // Edit-mode contextual bottom pill state
     var activeParamTool by remember { mutableStateOf<String?>(null) }
     var paramValue by remember { mutableFloatStateOf(0.35f) }
     var statusToast by remember { mutableStateOf<String?>(null) }
 
-    // Fast ~0.85s Opening Animation #1: Orange Pulse & Reveal
-    var showSplash by remember { mutableStateOf(true) }
-
     fun refresh() {
         snapshot = NativeEngine.fetchSnapshot()
+    }
+
+    LaunchedEffect(sceneVersion) {
+        refresh()
     }
 
     fun closeAllFloatingPanels() {
@@ -115,6 +132,7 @@ fun ForgeStudioScreen(
         }
         NativeEngine.setTransform(px, py, pz, rx, ry, rz, sx, sy, sz)
         refresh()
+        onSaveLocalNow()
     }
 
     LaunchedEffect(statusToast) {
@@ -129,41 +147,82 @@ fun ForgeStudioScreen(
             .fillMaxSize()
             .background(ForgeColors.BgCharcoal)
     ) {
-        // 1. Full-Screen C++ OpenGL ES 3.0 Viewport with Tap-Outside Auto-Close!
+        // 1. Full-Screen C++ OpenGL ES 3.0 Viewport
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 ForgeViewport(
                     context = ctx,
-                    onSceneMutated = { refresh() },
+                    onSceneMutated = {
+                        refresh()
+                        onSaveLocalNow()
+                    },
                     onViewportTouchDown = { closeAllFloatingPanels() }
                 )
             }
         )
 
-        // 2. Slim Floating Top Bar
+        // 2. Slim Floating Top Bar (Home + Clickable Project Name Pill + Object/Edit + Undo/Redo + Add + Tools + Export)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 12.dp, top = 10.dp)
+                .padding(start = 10.dp, top = 10.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(ForgeColors.PanelDark)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Image(
-                painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
-                contentDescription = "Forge3D",
-                modifier = Modifier.size(24.dp).clip(CircleShape)
-            )
-            Text(
-                text = "Forge3D",
-                color = ForgeColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
+            // Back to Home Projects Screen
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF23252C))
+                    .clickable {
+                        onSaveLocalNow()
+                        onBackHome()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                ForgeIcon(ForgeIconType.ARROW_LEFT, ForgeColors.TextPrimary, 15.dp)
+            }
+
+            // Separate Clickable Project Name Pill (opens Window 3: Project Settings & Backup)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (activePopup == ActivePopup.PROJECT_SETTINGS) ForgeColors.OrangeSoft else Color(0xFF1A1B1F))
+                    .border(
+                        1.dp,
+                        if (activePopup == ActivePopup.PROJECT_SETTINGS) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
+                        RoundedCornerShape(9.dp)
+                    )
+                    .clickable {
+                        activePopup = if (activePopup == ActivePopup.PROJECT_SETTINGS) ActivePopup.NONE else ActivePopup.PROJECT_SETTINGS
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
+                    contentDescription = "Project",
+                    modifier = Modifier.size(18.dp).clip(CircleShape)
+                )
+                Text(
+                    text = projectName,
+                    color = ForgeColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 112.dp)
+                )
+                ForgeIcon(ForgeIconType.SETTINGS, ForgeColors.TextSecondary, 12.dp)
+            }
+
             VerticalDividerDot()
 
             Row(
@@ -185,16 +244,17 @@ fun ForgeStudioScreen(
             VerticalDividerDot()
 
             MiniIconButton(ForgeIconType.UNDO, enabled = snapshot.canUndo) {
-                if (NativeEngine.undo()) refresh()
+                if (NativeEngine.undo()) { refresh(); onSaveLocalNow() }
             }
             MiniIconButton(ForgeIconType.REDO, enabled = snapshot.canRedo) {
-                if (NativeEngine.redo()) refresh()
+                if (NativeEngine.redo()) { refresh(); onSaveLocalNow() }
             }
 
             VerticalDividerDot()
 
-            ActionChip(ForgeIconType.ADD, "Add", activePopup == ActivePopup.ADD_MENU) {
-                activePopup = if (activePopup == ActivePopup.ADD_MENU) ActivePopup.NONE else ActivePopup.ADD_MENU
+            // Separate "+ Add" button opens Window 4: Add to Scene Asset Library!
+            ActionChip(ForgeIconType.ADD, "Add", activePopup == ActivePopup.ADD_LIBRARY) {
+                activePopup = if (activePopup == ActivePopup.ADD_LIBRARY) ActivePopup.NONE else ActivePopup.ADD_LIBRARY
             }
             ActionChip(ForgeIconType.TOOLS, "Tools", activePopup == ActivePopup.CATEGORY_TRAY) {
                 activePopup = if (activePopup == ActivePopup.CATEGORY_TRAY) ActivePopup.NONE else ActivePopup.CATEGORY_TRAY
@@ -205,11 +265,11 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 3. Top-Right Interactive XYZ Camera Presets + Home Reset + Persp/Ortho + Snap!
+        // 3. Top-Right Interactive XYZ Camera Presets + Home Reset + Persp/Ortho + Snap
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 12.dp, top = 10.dp)
+                .padding(end = 10.dp, top = 10.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(ForgeColors.PanelDark)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
@@ -251,7 +311,7 @@ fun ForgeStudioScreen(
             )
         }
 
-        // 4. Edit Mode Sub-Strip (Visual 3D Cube Icons: Vertex | Edge | Face)
+        // 4. Edit Mode Sub-Strip (Vertex | Edge | Face)
         AnimatedVisibility(
             visible = appMode == 1,
             enter = fadeIn() + slideInVertically { -it / 2 },
@@ -280,7 +340,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 5. Left Floating Vertical Tool Pill (Select, Move, Rotate, Scale + Edit Mesh Tools)
+        // 5. Left Floating Vertical Tool Pill
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -314,7 +374,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 6. Auto-Collapse Left Flyout: Mesh Tools (3x3 Logical Grid)
+        // 6. Auto-Collapse Left Flyout: Mesh Tools (3x3 Grid)
         AnimatedVisibility(
             visible = activePopup == ActivePopup.MESH_TOOLS,
             enter = fadeIn(),
@@ -332,7 +392,7 @@ fun ForgeStudioScreen(
                         "Inset" -> { activeParamTool = "Inset"; paramValue = 0.25f }
                         "Subdivide" -> {
                             NativeEngine.applySubdivide()
-                            refresh()
+                            refresh(); onSaveLocalNow()
                             statusToast = "Subdivided mesh"
                         }
                         else -> statusToast = "$toolName — coming in Phase 2"
@@ -341,35 +401,7 @@ fun ForgeStudioScreen(
             )
         }
 
-        // 7. Auto-Collapse Top Dropdown: Add Primitives Menu
-        AnimatedVisibility(
-            visible = activePopup == ActivePopup.ADD_MENU,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 56.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ForgeColors.PanelElevated)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val prims = listOf("Cube", "Sphere", "Cylinder", "Cone", "Plane", "Torus")
-                prims.forEachIndexed { idx, name ->
-                    CompactChipButton(name) {
-                        NativeEngine.addPrimitive(idx)
-                        refresh()
-                        activePopup = ActivePopup.NONE
-                    }
-                }
-            }
-        }
-
-        // 8. Auto-Collapse Top Category Tray
+        // 7. Auto-Collapse Top Category Tray
         AnimatedVisibility(
             visible = activePopup == ActivePopup.CATEGORY_TRAY,
             enter = fadeIn() + slideInVertically { -it / 2 },
@@ -385,17 +417,17 @@ fun ForgeStudioScreen(
                 onToolClicked = { tool ->
                     activePopup = ActivePopup.NONE
                     when (tool) {
-                        "Duplicate" -> { NativeEngine.duplicateSelected(); refresh() }
-                        "Delete" -> { NativeEngine.deleteSelected(); refresh() }
-                        "Subdivide" -> { NativeEngine.applySubdivide(); refresh() }
-                        "Save .f3d" -> onRequestExportF3d()
+                        "Duplicate" -> { NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow() }
+                        "Delete" -> { NativeEngine.deleteSelected(); refresh(); onSaveLocalNow() }
+                        "Subdivide" -> { NativeEngine.applySubdivide(); refresh(); onSaveLocalNow() }
+                        "Save .f3d" -> onRequestBackupF3d()
                         else -> statusToast = "$tool — scheduled for Phase 2/3"
                     }
                 }
             )
         }
 
-        // 9. RIGHT-SIDE SLIM 5-ICON RAIL (Blender Properties Style!)
+        // 8. RIGHT-SIDE SLIM 5-ICON RAIL
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -424,7 +456,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 10. CLOSABLE MODULAR RIGHT WINDOW (Auto-closes on tap-outside or ×)
+        // 9. CLOSABLE MODULAR RIGHT WINDOW
         val sel = snapshot.selectedObject
         AnimatedVisibility(
             visible = rightWindow != RightWindow.NONE,
@@ -456,7 +488,7 @@ fun ForgeStudioScreen(
                         RightWindow.LAYERS -> "Layers (${snapshot.objects.size})"
                         RightWindow.NONE -> ""
                     }
-                    Text(title, color = ForgeColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Text(title, color = ForgeColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable {
                         rightWindow = RightWindow.NONE
                     })
@@ -513,10 +545,10 @@ fun ForgeStudioScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 CompactChipButton("Reset Origin") {
-                                    NativeEngine.resetSelectedOrigin(); refresh()
+                                    NativeEngine.resetSelectedOrigin(); refresh(); onSaveLocalNow()
                                 }
                                 CompactChipButton("Duplicate") {
-                                    NativeEngine.duplicateSelected(); refresh()
+                                    NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow()
                                 }
                             }
                         }
@@ -529,7 +561,7 @@ fun ForgeStudioScreen(
                                     Box(Modifier.weight(1f)) {
                                         CompactChipButton(m) {
                                             if (m == "Subdivide") {
-                                                NativeEngine.applySubdivide(); refresh(); statusToast = "Subdivided mesh"
+                                                NativeEngine.applySubdivide(); refresh(); onSaveLocalNow(); statusToast = "Subdivided mesh"
                                             } else statusToast = "$m — Phase 2"
                                         }
                                     }
@@ -553,7 +585,7 @@ fun ForgeStudioScreen(
                                             .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                                             .clickable {
                                                 NativeEngine.setSelectedColor(c.red, c.green, c.blue)
-                                                refresh()
+                                                refresh(); onSaveLocalNow()
                                             }
                                     )
                                 }
@@ -578,8 +610,8 @@ fun ForgeStudioScreen(
                     }
                     RightWindow.LAYERS -> {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactChipButton("Duplicate") { NativeEngine.duplicateSelected(); refresh() }
-                            CompactChipButton("Delete") { NativeEngine.deleteSelected(); refresh() }
+                            CompactChipButton("Duplicate") { NativeEngine.duplicateSelected(); refresh(); onSaveLocalNow() }
+                            CompactChipButton("Delete") { NativeEngine.deleteSelected(); refresh(); onSaveLocalNow() }
                         }
                         LazyColumn(
                             modifier = Modifier.heightIn(max = 150.dp),
@@ -600,14 +632,17 @@ fun ForgeStudioScreen(
                                     Text(
                                         obj.name,
                                         color = if (isSel) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
-                                        fontSize = 11.sp
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                     ForgeIcon(
                                         ForgeIconType.EYE,
                                         tint = if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
                                         size = 14.dp,
                                         modifier = Modifier.clickable {
-                                            NativeEngine.toggleObjectVisibility(obj.id); refresh()
+                                            NativeEngine.toggleObjectVisibility(obj.id); refresh(); onSaveLocalNow()
                                         }
                                     )
                                 }
@@ -619,7 +654,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 11. Bottom-Left Viewport Shading Switcher
+        // 10. Bottom-Left Viewport Shading Switcher
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -645,7 +680,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 12. BOTTOM-CENTER INTERACTIVE MANUAL X / Y / Z PILL OR Edit-Tool Pill!
+        // 11. Bottom-Center Interactive X / Y / Z Pill OR Edit-Tool Pill
         if (activeParamTool != null) {
             Row(
                 modifier = Modifier
@@ -670,7 +705,7 @@ fun ForgeStudioScreen(
                         .clickable {
                             if (activeParamTool == "Extrude") NativeEngine.applyExtrude(paramValue)
                             else if (activeParamTool == "Inset") NativeEngine.applyInset(paramValue.coerceAtMost(0.8f))
-                            refresh()
+                            refresh(); onSaveLocalNow()
                             activeParamTool = null
                         },
                     contentAlignment = Alignment.Center
@@ -711,7 +746,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 13. CUSTOM FORGE3D FLOATING MINI NUMPAD (Replaces dark Material AlertDialog!)
+        // 12. Floating Mini Numpad
         val editTarget = editingAxis
         AnimatedVisibility(
             visible = editTarget != null,
@@ -767,6 +802,57 @@ fun ForgeStudioScreen(
             }
         }
 
+        // 13. WINDOW 4: "+ Add" Asset Library Modal (2D Shapes | 3D Shapes | Low-Poly Models + Import File)
+        if (activePopup == ActivePopup.ADD_LIBRARY) {
+            AddToSceneLibraryModal(
+                selectedCategory = libraryTab,
+                onSelectCategory = { libraryTab = it },
+                onPickAsset = { typeId, name ->
+                    NativeEngine.addPrimitive(typeId)
+                    refresh()
+                    onSaveLocalNow()
+                    activePopup = ActivePopup.NONE
+                    statusToast = "Added $name"
+                },
+                onImportFile = {
+                    activePopup = ActivePopup.NONE
+                    onRequestImportFile()
+                },
+                onDismiss = { activePopup = ActivePopup.NONE }
+            )
+        }
+
+        // 14. WINDOW 3: In-Editor Project Settings & Clear-Data-Safe Backup Modal
+        if (activePopup == ActivePopup.PROJECT_SETTINGS) {
+            ProjectSettingsModal(
+                currentName = projectName,
+                objectCount = snapshot.objects.size,
+                triCount = snapshot.totalTris,
+                onRename = { newName ->
+                    onRenameProject(newName)
+                    statusToast = "Renamed to $newName"
+                },
+                onSaveLocal = {
+                    onSaveLocalNow()
+                    statusToast = "Saved locally"
+                },
+                onBackupF3d = {
+                    activePopup = ActivePopup.NONE
+                    onRequestBackupF3d()
+                },
+                onExportObj = {
+                    activePopup = ActivePopup.NONE
+                    onRequestExportObj()
+                },
+                onBackHome = {
+                    activePopup = ActivePopup.NONE
+                    onSaveLocalNow()
+                    onBackHome()
+                },
+                onDismiss = { activePopup = ActivePopup.NONE }
+            )
+        }
+
         // Subtle Status Toast
         if (statusToast != null) {
             Box(
@@ -782,7 +868,7 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 14. Bottom-Right Subtle HUD (Dynamic Persp/Ortho + Snap + Tris)
+        // 15. Bottom-Right Subtle HUD
         val projLabel = if (isOrtho) "Ortho" else "Persp"
         val snapLabel = if (snapEnabled) " | Snap" else ""
         Text(
@@ -793,16 +879,296 @@ fun ForgeStudioScreen(
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 12.dp)
         )
+    }
+}
 
-        // 15. Fast ~0.85s Opening Animation #1: Orange Pulse & Reveal!
-        if (showSplash) {
-            OrangePulseSplashOverlay(onFinished = { showSplash = false })
+// WINDOW 4: Add to Scene Asset Library Modal
+@Composable
+private fun AddToSceneLibraryModal(
+    selectedCategory: AssetCategory,
+    onSelectCategory: (AssetCategory) -> Unit,
+    onPickAsset: (typeId: Int, name: String) -> Unit,
+    onImportFile: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.68f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 470.dp, max = 580.dp)
+                .heightIn(max = 350.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ForgeColors.PanelElevated)
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Add to Scene", color = ForgeColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 18.dp, Modifier.clickable { onDismiss() })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1A1B1F))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(AssetCategory.SHAPES_2D, AssetCategory.SHAPES_3D, AssetCategory.LOW_POLY).forEach { cat ->
+                        val active = selectedCategory == cat
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                .clickable { onSelectCategory(cat) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                cat.title,
+                                color = if (active) Color.White else ForgeColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(ForgeColors.OrangeSoft)
+                            .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(9.dp))
+                            .clickable { onImportFile() }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        ForgeIcon(ForgeIconType.IMPORT, ForgeColors.BlenderOrange, 14.dp)
+                        Text("Import File", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(".OBJ · .STL · .F3D", color = ForgeColors.TextSecondary, fontSize = 9.sp)
+                }
+            }
+
+            val assets = AssetCatalog.byCategory(selectedCategory)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(assets) { item ->
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF212329))
+                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                            .clickable { onPickAsset(item.typeId, item.name) }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ForgeColors.OrangeSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ForgeIcon(item.icon, ForgeColors.BlenderOrange, 21.dp)
+                        }
+                        Text(item.name, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(item.subtitle, color = ForgeColors.TextSecondary, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// WINDOW 3: In-Editor Project Settings & Clear-Data-Safe Backup Modal
+@Composable
+private fun ProjectSettingsModal(
+    currentName: String,
+    objectCount: Int,
+    triCount: Int,
+    onRename: (String) -> Unit,
+    onSaveLocal: () -> Unit,
+    onBackupF3d: () -> Unit,
+    onExportObj: () -> Unit,
+    onBackHome: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nameInput by remember(currentName) { mutableStateOf(currentName) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.68f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(390.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ForgeColors.PanelElevated)
+                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ForgeIcon(ForgeIconType.SETTINGS, ForgeColors.BlenderOrange, 18.dp)
+                    Text("Project Settings & Backup", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 17.dp, Modifier.clickable { onDismiss() })
+            }
+
+            // Rename Project Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF17181C))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = nameInput,
+                        onValueChange = { if (it.length <= 40) nameInput = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(ForgeColors.BlenderOrange)
+                        .clickable {
+                            if (nameInput.isNotBlank() && nameInput != currentName) {
+                                onRename(nameInput.trim())
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Rename", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Scene Stats Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1D1F25))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Objects: $objectCount", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                Text("Triangles: $triCount", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                Text("Auto-Save: ON", color = ForgeColors.AxisGreen, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            // Clear-Data-Safe Backup CTA
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForgeColors.OrangeSoft)
+                    .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(12.dp))
+                    .clickable { onBackupF3d() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    ForgeIcon(ForgeIconType.SHIELD_CHECK, ForgeColors.BlenderOrange, 20.dp)
+                    Column {
+                        Text("Save Backup (.F3D)", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Clear-Data-Safe external copy", color = ForgeColors.TextSecondary, fontSize = 10.sp)
+                    }
+                }
+                ForgeIcon(ForgeIconType.SAVE, ForgeColors.BlenderOrange, 16.dp)
+            }
+
+            // Quick Action Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF262830))
+                        .clickable { onSaveLocal() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Save Now", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF262830))
+                        .clickable { onExportObj() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Export .OBJ", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF262830))
+                        .clickable { onBackHome() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("All Projects", color = ForgeColors.BlenderOrange, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
+internal fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
     val logoScale = remember { Animatable(0.76f) }
     val pulseScale = remember { Animatable(0.65f) }
     val pulseAlpha = remember { Animatable(0.85f) }
@@ -833,7 +1199,6 @@ private fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Expanding Blender-Orange pulse ring
         Canvas(modifier = Modifier.size(130.dp).scale(pulseScale.value)) {
             drawCircle(
                 color = ForgeColors.BlenderOrange.copy(alpha = pulseAlpha.value * 0.45f),
@@ -915,7 +1280,6 @@ private fun FloatingMiniNumpad(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -931,7 +1295,6 @@ private fun FloatingMiniNumpad(
             ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 15.dp, Modifier.clickable { onClose() })
         }
 
-        // High-Contrast Bright White Readout Box
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -951,7 +1314,6 @@ private fun FloatingMiniNumpad(
             Text(unit, color = axisColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
 
-        // 1-Tap Quick Presets Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -972,7 +1334,6 @@ private fun FloatingMiniNumpad(
             }
         }
 
-        // 4x4 Compact Keypad
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             NumpadKey("7", Modifier.weight(1f)) { onDigit("7") }
             NumpadKey("8", Modifier.weight(1f)) { onDigit("8") }
@@ -1153,7 +1514,7 @@ private fun CategoryDropdownTray(
             ForgeIconType.DUPLICATE to "Duplicate",
             ForgeIconType.SUBDIVIDE to "Subdivide",
             ForgeIconType.TRASH to "Delete",
-            ForgeIconType.EXPORT to "Save .f3d"
+            ForgeIconType.SAVE to "Save .f3d"
         ),
         "Sculpt" to listOf(
             ForgeIconType.SMOOTH to "Draw",
@@ -1243,7 +1604,7 @@ private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) ForgeColors.OrangeSoft else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(
             text = label,
@@ -1288,7 +1649,7 @@ private fun ToolRailButton(icon: ForgeIconType, selected: Boolean, onClick: () -
 private fun MiniIconButton(icon: ForgeIconType, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(26.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled) { onClick() },
         contentAlignment = Alignment.Center
@@ -1296,7 +1657,7 @@ private fun MiniIconButton(icon: ForgeIconType, enabled: Boolean, onClick: () ->
         ForgeIcon(
             icon,
             tint = if (enabled) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.35f),
-            size = 16.dp
+            size = 15.dp
         )
     }
 }
@@ -1309,12 +1670,12 @@ private fun ActionChip(icon: ForgeIconType, label: String, highlight: Boolean, o
             .background(if (highlight) ForgeColors.OrangeSoft else Color(0xFF2D2E34))
             .border(1.dp, if (highlight) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 7.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         ForgeIcon(icon, if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 14.dp)
-        Text(label, color = if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 12.sp)
+        Text(label, color = if (highlight) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 11.sp)
     }
 }
 

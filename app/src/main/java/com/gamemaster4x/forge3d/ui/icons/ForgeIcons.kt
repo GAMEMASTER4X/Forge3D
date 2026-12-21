@@ -2,6 +2,7 @@ package com.gamemaster4x.forge3d.ui.icons
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -13,23 +14,74 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.*
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
 
 enum class ForgeIconType {
+    // 3D Transform & Edit Tools (Custom Blender-grade precision vectors)
     SELECT, MOVE, ROTATE, SCALE,
     EXTRUDE, INSET, BEVEL, LOOP_CUT, KNIFE, SUBDIVIDE, BRIDGE, SPIN, MERGE,
     VERTEX, EDGE, FACE,
     WIREFRAME, SOLID, SHADED, MATCAP,
-    UNDO, REDO, ADD, EXPORT, TOOLS, LAYERS, CLOSE, CHECK, CHEVRON_UP,
-    MIRROR, SUBSURF, BOOLEAN_OP, ARRAY, SOLIDIFY, SMOOTH, DISPLACE, EYE, TRASH, DUPLICATE,
-    HOME_RESET, WRENCH, LIGHTBULB, OBJECT_PROPS,
-    PERSP_ORTHO, SNAP_MAGNET
+    MIRROR, SUBSURF, BOOLEAN_OP, ARRAY, SOLIDIFY, SMOOTH, DISPLACE,
+    PERSP_ORTHO,
+    // Official Lucide UI & Studio Icons
+    UNDO, REDO, ADD, EXPORT, IMPORT, TOOLS, LAYERS, CLOSE, CHECK, CHEVRON_UP,
+    EYE, TRASH, DUPLICATE, HOME_RESET, WRENCH, LIGHTBULB, OBJECT_PROPS, SNAP_MAGNET,
+    SETTINGS, MORE_VERT, FOLDER_OPEN, SAVE, PENCIL, ARROW_LEFT, SHIELD_CHECK, SHARE,
+    // Asset Library Lucide Icons
+    ASSET_CAR, ASSET_TREE, ASSET_HOUSE, ASSET_ROCKET, ASSET_CHAIR, ASSET_HUMAN,
+    ASSET_CIRCLE, ASSET_TRIANGLE, ASSET_STAR, ASSET_HEXAGON, ASSET_CYLINDER, ASSET_CONE, ASSET_PYRAMID
+}
+
+private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
+    ForgeIconType.UNDO -> Lucide.Undo2
+    ForgeIconType.REDO -> Lucide.Redo2
+    ForgeIconType.ADD -> Lucide.Plus
+    ForgeIconType.EXPORT -> Lucide.Upload
+    ForgeIconType.IMPORT -> Lucide.Download
+    ForgeIconType.TOOLS -> Lucide.LayoutGrid
+    ForgeIconType.LAYERS -> Lucide.Layers
+    ForgeIconType.CLOSE -> Lucide.X
+    ForgeIconType.CHECK -> Lucide.Check
+    ForgeIconType.CHEVRON_UP -> Lucide.ChevronUp
+    ForgeIconType.EYE -> Lucide.Eye
+    ForgeIconType.TRASH -> Lucide.Trash2
+    ForgeIconType.DUPLICATE -> Lucide.Copy
+    ForgeIconType.HOME_RESET -> Lucide.House
+    ForgeIconType.WRENCH -> Lucide.Wrench
+    ForgeIconType.LIGHTBULB -> Lucide.Lightbulb
+    ForgeIconType.OBJECT_PROPS -> Lucide.Box
+    ForgeIconType.SNAP_MAGNET -> Lucide.Magnet
+    ForgeIconType.WIREFRAME -> Lucide.Globe
+    ForgeIconType.SETTINGS -> Lucide.Settings
+    ForgeIconType.MORE_VERT -> Lucide.EllipsisVertical
+    ForgeIconType.FOLDER_OPEN -> Lucide.FolderOpen
+    ForgeIconType.SAVE -> Lucide.Save
+    ForgeIconType.PENCIL -> Lucide.Pencil
+    ForgeIconType.ARROW_LEFT -> Lucide.ArrowLeft
+    ForgeIconType.SHIELD_CHECK -> Lucide.ShieldCheck
+    ForgeIconType.SHARE -> Lucide.Share
+    ForgeIconType.ASSET_CAR -> Lucide.Car
+    ForgeIconType.ASSET_TREE -> Lucide.TreePine
+    ForgeIconType.ASSET_HOUSE -> Lucide.House
+    ForgeIconType.ASSET_ROCKET -> Lucide.Rocket
+    ForgeIconType.ASSET_CHAIR -> Lucide.Armchair
+    ForgeIconType.ASSET_HUMAN -> Lucide.User
+    ForgeIconType.ASSET_CIRCLE -> Lucide.Circle
+    ForgeIconType.ASSET_TRIANGLE -> Lucide.Triangle
+    ForgeIconType.ASSET_STAR -> Lucide.Star
+    ForgeIconType.ASSET_HEXAGON -> Lucide.Hexagon
+    ForgeIconType.ASSET_CYLINDER -> Lucide.Cylinder
+    ForgeIconType.ASSET_CONE -> Lucide.Cone
+    ForgeIconType.ASSET_PYRAMID -> Lucide.Pyramid
+    else -> null
 }
 
 private fun DrawScope.drawIsoCubeOutline(w: Float, h: Float, tint: Color, stroke: Stroke) {
-    // Clean isometric cube wireframe (inspired by Prisma3D & Blender edit icons)
     val top = Offset(w * 0.50f, h * 0.14f)
     val rt = Offset(w * 0.84f, h * 0.32f)
     val rb = Offset(w * 0.84f, h * 0.70f)
@@ -56,6 +108,17 @@ fun ForgeIcon(
     size: Dp = 20.dp,
     modifier: Modifier = Modifier
 ) {
+    val lucide = lucideVectorFor(type)
+    if (lucide != null) {
+        Icon(
+            imageVector = lucide,
+            contentDescription = type.name,
+            tint = tint,
+            modifier = modifier.size(size)
+        )
+        return
+    }
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
@@ -80,7 +143,6 @@ fun ForgeIcon(
             ForgeIconType.MOVE -> {
                 drawLine(tint, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.84f), s, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.16f, h * 0.5f), Offset(w * 0.84f, h * 0.5f), s, StrokeCap.Round)
-                // Filled crisp arrowheads
                 val up = Path().apply { moveTo(w * 0.5f, h * 0.09f); lineTo(w * 0.37f, h * 0.25f); lineTo(w * 0.63f, h * 0.25f); close() }
                 val dn = Path().apply { moveTo(w * 0.5f, h * 0.91f); lineTo(w * 0.37f, h * 0.75f); lineTo(w * 0.63f, h * 0.75f); close() }
                 val lf = Path().apply { moveTo(w * 0.09f, h * 0.5f); lineTo(w * 0.25f, h * 0.37f); lineTo(w * 0.25f, h * 0.63f); close() }
@@ -170,7 +232,6 @@ fun ForgeIcon(
                 drawLine(tint, Offset(w * 0.84f, h * 0.50f), Offset(w * 0.60f, h * 0.50f), s, StrokeCap.Round)
                 drawCircle(ForgeColors.BlenderOrange, w * 0.12f, Offset(w * 0.50f, h * 0.50f))
             }
-            // Prisma3D-inspired Visual Cube Icons for Vertex, Edge, Face!
             ForgeIconType.VERTEX -> {
                 drawIsoCubeOutline(w, h, tint.copy(alpha = 0.78f), thinStroke)
                 drawCircle(ForgeColors.BlenderOrange, w * 0.13f, Offset(w * 0.50f, h * 0.50f))
@@ -193,11 +254,6 @@ fun ForgeIcon(
                 drawPath(frontLeftFace, ForgeColors.BlenderOrange.copy(alpha = 0.85f))
                 drawPath(frontLeftFace, ForgeColors.BlenderOrange, style = thinStroke)
             }
-            ForgeIconType.WIREFRAME -> {
-                drawCircle(tint, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = stroke)
-                drawOval(tint, Offset(w * 0.32f, h * 0.14f), Size(w * 0.36f, h * 0.72f), style = stroke)
-                drawLine(tint, Offset(w * 0.14f, h * 0.5f), Offset(w * 0.86f, h * 0.5f), s * 0.8f)
-            }
             ForgeIconType.SOLID -> {
                 drawCircle(tint.copy(alpha = 0.88f), w * 0.36f, Offset(w * 0.5f, h * 0.5f))
             }
@@ -210,74 +266,6 @@ fun ForgeIcon(
                 drawCircle(tint.copy(alpha = 0.25f), w * 0.36f, Offset(w * 0.5f, h * 0.5f))
                 drawCircle(tint, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = stroke)
                 drawCircle(tint, w * 0.11f, Offset(w * 0.38f, h * 0.36f))
-            }
-            ForgeIconType.UNDO -> {
-                val p = Path().apply {
-                    moveTo(w * 0.35f, h * 0.24f); lineTo(w * 0.18f, h * 0.42f); lineTo(w * 0.35f, h * 0.60f)
-                }
-                drawPath(p, tint, style = stroke)
-                drawArc(tint, -90f, 180f, false, Offset(w * 0.22f, h * 0.42f), Size(w * 0.58f, h * 0.38f), style = stroke)
-            }
-            ForgeIconType.REDO -> {
-                val p = Path().apply {
-                    moveTo(w * 0.65f, h * 0.24f); lineTo(w * 0.82f, h * 0.42f); lineTo(w * 0.65f, h * 0.60f)
-                }
-                drawPath(p, tint, style = stroke)
-                drawArc(tint, -90f, -180f, false, Offset(w * 0.20f, h * 0.42f), Size(w * 0.58f, h * 0.38f), style = stroke)
-            }
-            ForgeIconType.ADD -> {
-                drawLine(tint, Offset(w * 0.5f, h * 0.20f), Offset(w * 0.5f, h * 0.80f), s * 1.1f, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.20f, h * 0.5f), Offset(w * 0.80f, h * 0.5f), s * 1.1f, StrokeCap.Round)
-            }
-            ForgeIconType.EXPORT -> {
-                drawLine(tint, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.64f), s, StrokeCap.Round)
-                val up = Path().apply {
-                    moveTo(w * 0.32f, h * 0.34f); lineTo(w * 0.5f, h * 0.16f); lineTo(w * 0.68f, h * 0.34f)
-                }
-                drawPath(up, tint, style = stroke)
-                val tray = Path().apply {
-                    moveTo(w * 0.20f, h * 0.62f); lineTo(w * 0.20f, h * 0.82f)
-                    lineTo(w * 0.80f, h * 0.82f); lineTo(w * 0.80f, h * 0.62f)
-                }
-                drawPath(tray, tint, style = stroke)
-            }
-            ForgeIconType.TOOLS -> {
-                val sz = w * 0.24f
-                drawRoundRect(tint.copy(alpha = 0.22f), Offset(w * 0.18f, h * 0.18f), Size(sz, sz), CornerRadius(w * 0.05f))
-                drawRoundRect(tint, Offset(w * 0.18f, h * 0.18f), Size(sz, sz), CornerRadius(w * 0.05f), style = stroke)
-                drawRoundRect(tint, Offset(w * 0.56f, h * 0.18f), Size(sz, sz), CornerRadius(w * 0.05f), style = stroke)
-                drawRoundRect(tint, Offset(w * 0.18f, h * 0.56f), Size(sz, sz), CornerRadius(w * 0.05f), style = stroke)
-                drawRoundRect(tint.copy(alpha = 0.22f), Offset(w * 0.56f, h * 0.56f), Size(sz, sz), CornerRadius(w * 0.05f))
-                drawRoundRect(tint, Offset(w * 0.56f, h * 0.56f), Size(sz, sz), CornerRadius(w * 0.05f), style = stroke)
-            }
-            ForgeIconType.LAYERS -> {
-                val p1 = Path().apply {
-                    moveTo(w * 0.5f, h * 0.16f); lineTo(w * 0.84f, h * 0.36f)
-                    lineTo(w * 0.5f, h * 0.56f); lineTo(w * 0.16f, h * 0.36f); close()
-                }
-                drawPath(p1, tint.copy(alpha = 0.24f))
-                drawPath(p1, tint, style = stroke)
-                val p2 = Path().apply {
-                    moveTo(w * 0.18f, h * 0.56f); lineTo(w * 0.5f, h * 0.74f); lineTo(w * 0.82f, h * 0.56f)
-                    moveTo(w * 0.18f, h * 0.72f); lineTo(w * 0.5f, h * 0.88f); lineTo(w * 0.82f, h * 0.72f)
-                }
-                drawPath(p2, tint, style = stroke)
-            }
-            ForgeIconType.CLOSE -> {
-                drawLine(tint, Offset(w * 0.24f, h * 0.24f), Offset(w * 0.76f, h * 0.76f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.76f, h * 0.24f), Offset(w * 0.24f, h * 0.76f), s, StrokeCap.Round)
-            }
-            ForgeIconType.CHECK -> {
-                val p = Path().apply {
-                    moveTo(w * 0.20f, h * 0.52f); lineTo(w * 0.42f, h * 0.74f); lineTo(w * 0.82f, h * 0.28f)
-                }
-                drawPath(p, tint, style = stroke)
-            }
-            ForgeIconType.CHEVRON_UP -> {
-                val p = Path().apply {
-                    moveTo(w * 0.24f, h * 0.62f); lineTo(w * 0.50f, h * 0.36f); lineTo(w * 0.76f, h * 0.62f)
-                }
-                drawPath(p, tint, style = stroke)
             }
             ForgeIconType.MIRROR -> {
                 drawLine(ForgeColors.BlenderOrange, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), s, StrokeCap.Round)
@@ -320,54 +308,6 @@ fun ForgeIcon(
                 }
                 drawPath(p, tint, style = stroke)
             }
-            ForgeIconType.EYE -> {
-                drawOval(tint.copy(alpha = 0.16f), Offset(w * 0.14f, h * 0.28f), Size(w * 0.72f, h * 0.44f))
-                drawOval(tint, Offset(w * 0.14f, h * 0.28f), Size(w * 0.72f, h * 0.44f), style = stroke)
-                drawCircle(tint, w * 0.12f, Offset(w * 0.5f, h * 0.5f))
-            }
-            ForgeIconType.TRASH -> {
-                drawLine(tint, Offset(w * 0.22f, h * 0.26f), Offset(w * 0.78f, h * 0.26f), s, StrokeCap.Round)
-                drawRoundRect(tint.copy(alpha = 0.16f), Offset(w * 0.28f, h * 0.26f), Size(w * 0.44f, h * 0.56f), CornerRadius(w * 0.06f))
-                drawRoundRect(tint, Offset(w * 0.28f, h * 0.26f), Size(w * 0.44f, h * 0.56f), CornerRadius(w * 0.06f), style = stroke)
-            }
-            ForgeIconType.DUPLICATE -> {
-                drawRoundRect(tint, Offset(w * 0.18f, h * 0.18f), Size(w * 0.44f, h * 0.44f), CornerRadius(w * 0.06f), style = stroke)
-                drawRoundRect(tint.copy(alpha = 0.22f), Offset(w * 0.38f, h * 0.38f), Size(w * 0.44f, h * 0.44f), CornerRadius(w * 0.06f))
-                drawRoundRect(tint, Offset(w * 0.38f, h * 0.38f), Size(w * 0.44f, h * 0.44f), CornerRadius(w * 0.06f), style = stroke)
-            }
-            ForgeIconType.HOME_RESET -> {
-                val roof = Path().apply {
-                    moveTo(w * 0.16f, h * 0.48f)
-                    lineTo(w * 0.50f, h * 0.18f)
-                    lineTo(w * 0.84f, h * 0.48f)
-                }
-                drawPath(roof, tint, style = stroke)
-                val body = Path().apply {
-                    moveTo(w * 0.28f, h * 0.46f)
-                    lineTo(w * 0.28f, h * 0.82f)
-                    lineTo(w * 0.72f, h * 0.82f)
-                    lineTo(w * 0.72f, h * 0.46f)
-                }
-                drawPath(body, tint.copy(alpha = 0.18f))
-                drawPath(body, tint, style = stroke)
-            }
-            ForgeIconType.WRENCH -> {
-                drawLine(tint, Offset(w * 0.22f, h * 0.78f), Offset(w * 0.60f, h * 0.40f), s * 1.45f, StrokeCap.Round)
-                drawArc(tint, 40f, 260f, false, Offset(w * 0.46f, h * 0.14f), Size(w * 0.40f, h * 0.40f), style = stroke)
-            }
-            ForgeIconType.LIGHTBULB -> {
-                drawCircle(tint.copy(alpha = 0.24f), w * 0.26f, Offset(w * 0.50f, h * 0.38f))
-                drawCircle(tint, w * 0.26f, Offset(w * 0.50f, h * 0.38f), style = stroke)
-                drawLine(tint, Offset(w * 0.38f, h * 0.74f), Offset(w * 0.62f, h * 0.74f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.42f, h * 0.86f), Offset(w * 0.58f, h * 0.86f), s, StrokeCap.Round)
-            }
-            ForgeIconType.OBJECT_PROPS -> {
-                drawRoundRect(tint.copy(alpha = 0.22f), Offset(w * 0.24f, h * 0.24f), Size(w * 0.52f, h * 0.52f), CornerRadius(w * 0.08f))
-                drawRoundRect(tint, Offset(w * 0.24f, h * 0.24f), Size(w * 0.52f, h * 0.52f), CornerRadius(w * 0.08f), style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.08f), Offset(w * 0.50f, h * 0.24f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.76f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), s, StrokeCap.Round)
-            }
-            // Blender-style Persp/Ortho Perspective Grid Icon
             ForgeIconType.PERSP_ORTHO -> {
                 val p = Path().apply {
                     moveTo(w * 0.24f, h * 0.20f); lineTo(w * 0.76f, h * 0.20f)
@@ -378,22 +318,7 @@ fun ForgeIcon(
                 drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.80f), s * 0.75f)
                 drawLine(tint, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.82f, h * 0.50f), s * 0.75f)
             }
-            // Crisp U-Magnet Snap Icon
-            ForgeIconType.SNAP_MAGNET -> {
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.22f, h * 0.18f),
-                    size = Size(w * 0.56f, h * 0.52f),
-                    style = Stroke(width = s * 1.25f, cap = StrokeCap.Butt)
-                )
-                drawLine(tint, Offset(w * 0.22f, h * 0.44f), Offset(w * 0.22f, h * 0.78f), s * 1.25f, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.78f, h * 0.44f), Offset(w * 0.78f, h * 0.78f), s * 1.25f, StrokeCap.Round)
-                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.17f, h * 0.78f), Offset(w * 0.27f, h * 0.78f), s * 1.35f, StrokeCap.Round)
-                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.73f, h * 0.78f), Offset(w * 0.83f, h * 0.78f), s * 1.35f, StrokeCap.Round)
-            }
+            else -> {}
         }
     }
 }

@@ -12,12 +12,29 @@ struct Vertex {
 };
 
 enum class PrimitiveType {
+    // 3D Shapes (0-7)
     Cube = 0,
     Sphere = 1,
     Cylinder = 2,
     Cone = 3,
     Plane = 4,
-    Torus = 5
+    Torus = 5,
+    Pyramid = 6,
+    Capsule = 7,
+    // 2D Shapes (8-13)
+    Circle2D = 8,
+    Triangle2D = 9,
+    Ring2D = 10,
+    Star2D = 11,
+    Arch2D = 12,
+    Hexagon2D = 13,
+    // Low-Poly Procedural Models (14-19)
+    ToyCar = 14,
+    PineTree = 15,
+    CozyHouse = 16,
+    Rocket = 17,
+    Chair = 18,
+    LowPolyHuman = 19
 };
 
 struct SceneObject {
@@ -30,7 +47,7 @@ struct SceneObject {
     Vec3 scale{1.0f, 1.0f, 1.0f};
     Vec3 color{0.72f, 0.74f, 0.78f};
     bool visible = true;
-    int selectedFace = 0; // Index of triangle pair / face in Edit Mode
+    int selectedFace = 0;
 
     Mat4 getModelMatrix() const {
         return Mat4::modelMatrix(position, rotation, scale);
@@ -47,7 +64,11 @@ void extrudeTopFace(SceneObject& obj, float distance);
 void insetTopFace(SceneObject& obj, float factor);
 void subdivideMesh(SceneObject& obj);
 
+// Exporters & Importers
 std::string exportSceneToOBJ(const std::vector<SceneObject>& objects);
 std::string exportSceneToF3D(const std::vector<SceneObject>& objects);
+bool importOBJMesh(const std::string& text, int id, const std::string& name, SceneObject& outObj);
+bool importSTLMesh(const uint8_t* data, size_t size, int id, const std::string& name, SceneObject& outObj);
+bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& outObjects, int& outNextId);
 
 } // namespace forge

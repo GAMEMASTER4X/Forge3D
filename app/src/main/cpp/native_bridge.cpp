@@ -1,11 +1,21 @@
 #include <jni.h>
 #include "Engine.h"
 #include <memory>
+#include <string>
+#include <vector>
 
 static std::unique_ptr<forge::ForgeEngine> gEngine;
 static forge::ForgeEngine& engine() {
     if (!gEngine) gEngine = std::make_unique<forge::ForgeEngine>();
     return *gEngine;
+}
+
+static std::string jstringToStd(JNIEnv* env, jstring jstr) {
+    if (!jstr) return "";
+    const char* chars = env->GetStringUTFChars(jstr, nullptr);
+    std::string out = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(jstr, chars);
+    return out;
 }
 
 extern "C" {
@@ -26,7 +36,25 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchDrag(JN
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_onTouchUp(JNIEnv*, jobject) { engine().onTouchUp(); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_tapSelect(JNIEnv*, jobject, jfloat nx, jfloat ny) { engine().tapSelect(nx, ny); }
 
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_resetScene(JNIEnv*, jobject, jint starterType) {
+    engine().resetScene(starterType);
+}
 JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_addPrimitive(JNIEnv*, jobject, jint type) { return engine().addPrimitive(type); }
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_importOBJ(JNIEnv* env, jobject, jstring objText, jstring name) {
+    return engine().importOBJ(jstringToStd(env, objText), jstringToStd(env, name));
+}
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_importSTL(JNIEnv* env, jobject, jbyteArray data, jstring name) {
+    if (!data) return -1;
+    jsize len = env->GetArrayLength(data);
+    if (len <= 0) return -1;
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(data, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    return engine().importSTL(buf.data(), buf.size(), jstringToStd(env, name));
+}
+JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_loadF3D(JNIEnv* env, jobject, jstring jsonText) {
+    return engine().loadF3D(jstringToStd(env, jsonText)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_duplicateSelected(JNIEnv*, jobject) { engine().duplicateSelected(); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_deleteSelected(JNIEnv*, jobject) { engine().deleteSelected(); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_selectObjectById(JNIEnv*, jobject, jint id) { engine().selectObjectById(id); }

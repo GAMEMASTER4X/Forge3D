@@ -5,6 +5,7 @@
 #include <cmath>
 #include <map>
 #include <tuple>
+#include <algorithm>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "Forge3D", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "Forge3D", __VA_ARGS__)
@@ -53,7 +54,7 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
     if (uShadingMode == 0) {
-        FragColor = vec4(uColor * 0.9, 1.0);
+        FragColor = vec4(uColor * 0.92, 1.0);
         return;
     }
     if (uShadingMode == 1) {
@@ -102,7 +103,7 @@ void main() {
 }
 )";
 
-// Solid unlit 3D Gizmo shader with alpha support (bright, crisp on every Android GPU)
+// Solid unlit 3D Gizmo shader with alpha support
 static const char* kGizmoVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 uniform mat4 uVP;
@@ -196,11 +197,11 @@ static void buildSmallCube(std::vector<float>& out, Vec3 c, float h) {
     pushQuad3D(out, p000, p001, p011, p010);
 }
 
-// Prisma3D-style Curved Double-Headed Rotate Arc Arrow (camera-facing octant!)
+// Phase 1.7 Glitch #2 Fix: Sharper, longer arrowheads (coneLen = 6.0*tubeR, coneR = 2.8*tubeR)
 static void buildCurvedRotateArc(std::vector<float>& out, Vec3 center, Vec3 u, Vec3 v, float radius, float tubeR) {
     const int steps = 16;
-    const float startDeg = 16.0f;
-    const float endDeg = 74.0f;
+    const float startDeg = 18.0f;
+    const float endDeg = 72.0f;
     auto arcPt = [&](float deg) -> Vec3 {
         float rad = deg2rad(deg);
         return center + (u * std::cos(rad) + v * std::sin(rad)) * radius;
@@ -210,13 +211,16 @@ static void buildCurvedRotateArc(std::vector<float>& out, Vec3 center, Vec3 u, V
         float d1 = startDeg + (endDeg - startDeg) * float(i + 1) / steps;
         buildCylinder(out, arcPt(d0), arcPt(d1), tubeR, 8);
     }
+    const float coneLen = tubeR * 6.0f;
+    const float coneR = tubeR * 2.8f;
+
     Vec3 pStart = arcPt(startDeg);
     Vec3 tStart = (arcPt(startDeg) - arcPt(startDeg + 6.0f)).normalized();
-    buildCone(out, pStart, pStart + tStart * (tubeR * 4.8f), tubeR * 2.6f, 10);
+    buildCone(out, pStart, pStart + tStart * coneLen, coneR, 12);
 
     Vec3 pEnd = arcPt(endDeg);
     Vec3 tEnd = (arcPt(endDeg) - arcPt(endDeg - 6.0f)).normalized();
-    buildCone(out, pEnd, pEnd + tEnd * (tubeR * 4.8f), tubeR * 2.6f, 10);
+    buildCone(out, pEnd, pEnd + tEnd * coneLen, coneR, 12);
 }
 
 // Compute smooth averaged vertex normals so inverted-hull orange outline corners are 100% SEALED
@@ -232,6 +236,69 @@ static std::vector<Vertex> buildSmoothNormalVertices(const std::vector<Vertex>& 
         Key k{std::llround(v.x * 1000.0), std::llround(v.y * 1000.0), std::llround(v.z * 1000.0)};
         Vec3 n = accum[k].normalized();
         v.nx = n.x; v.ny = n.y; v.nz = n.z;
+    }
+    return out;
+}
+
+// Phase 1.7 Glitch #1 Fix: Clean Sharp-Edge Wireframe Builder (skips coplanar internal diagonals!)
+static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) {
+    using PosKey = std::tuple<long long, long long, long long>;
+    using EdgeKey = std::pair<PosKey, PosKey>;
+    struct EdgeRec {
+        uint32_t a, b;
+        Vec3 n1;
+        int count;
+        bool sharp;
+    };
+    auto makePos = [&](uint32_t idx) -> PosKey {
+        const auto& v = obj.vertices[idx];
+        return {std::llround(v.x * 1000.0), std::llround(v.y * 1000.0), std::llround(v.z * 1000.0)};
+    };
+
+    std::map<EdgeKey, EdgeRec> edges;
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        uint32_t tri[3] = {obj.indices[i], obj.indices[i + 1], obj.indices[i + 2]};
+        if (tri[0] >= obj.vertices.size() || tri[1] >= obj.vertices.size() || tri[2] >= obj.vertices.size()) continue;
+        Vec3 p0{obj.vertices[tri[0]].x, obj.vertices[tri[0]].y, obj.vertices[tri[0]].z};
+        Vec3 p1{obj.vertices[tri[1]].x, obj.vertices[tri[1]].y, obj.vertices[tri[1]].z};
+        Vec3 p2{obj.vertices[tri[2]].x, obj.vertices[tri[2]].y, obj.vertices[tri[2]].z};
+        Vec3 fn = cross(p1 - p0, p2 - p0).normalized();
+
+        for (int e = 0; e < 3; ++e) {
+            uint32_t u = tri[e];
+            uint32_t v = tri[(e + 1) % 3];
+            PosKey ku = makePos(u);
+            PosKey kv = makePos(v);
+            EdgeKey ek = (ku < kv) ? EdgeKey{ku, kv} : EdgeKey{kv, ku};
+            auto it = edges.find(ek);
+            if (it == edges.end()) {
+                edges[ek] = {u, v, fn, 1, false};
+            } else {
+                it->second.count++;
+                if (dot(it->second.n1, fn) < 0.995f) {
+                    it->second.sharp = true;
+                }
+            }
+        }
+    }
+
+    std::vector<uint32_t> lineIdx;
+    lineIdx.reserve(edges.size() * 2);
+    for (const auto& kv : edges) {
+        if (kv.second.count == 1 || kv.second.sharp) {
+            lineIdx.push_back(kv.second.a);
+            lineIdx.push_back(kv.second.b);
+        }
+    }
+    return lineIdx;
+}
+
+static std::string escapeJson(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '"' || c == '\\') out.push_back('\\');
+        if (c >= 0x20) out.push_back(c);
     }
     return out;
 }
@@ -252,7 +319,7 @@ void ForgeEngine::onSurfaceCreated() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     initShaders();
     initGrid();
-    LOGI("Forge3D Phase 1.6 OpenGL ES 3.0 initialized");
+    LOGI("Forge3D Phase 1.7 OpenGL ES 3.0 initialized");
 }
 
 void ForgeEngine::onSurfaceChanged(int width, int height) {
@@ -398,7 +465,7 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
     glUniform3f(glGetUniformLocation(meshProgram_, "uCamPos"), camPos.x, camPos.y, camPos.z);
     glUniform1i(glGetUniformLocation(meshProgram_, "uShadingMode"), shadingMode_);
 
-    // Pass 1: 100% SEALED Glowing Blender-Orange Silhouette Outline (using smooth averaged normals!)
+    // Pass 1: 100% SEALED Glowing Blender-Orange Silhouette Outline
     if (isSelected && shadingMode_ != 0) {
         std::vector<Vertex> smoothVerts = buildSmoothNormalVertices(obj.vertices);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -426,7 +493,7 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glDisable(GL_CULL_FACE);
     }
 
-    // Pass 2: Main 3D Object Mesh (sharp flat/smooth mesh normals)
+    // Pass 2: Main 3D Object Mesh (or Glitch #1 Fixed Clean Sharp-Edge Wireframe!)
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, obj.vertices.size() * sizeof(Vertex), obj.vertices.data(), GL_STREAM_DRAW);
     glEnableVertexAttribArray(0);
@@ -437,9 +504,18 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
     glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 0);
     glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0f);
     glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineAlpha"), 1.0f);
+
     if (shadingMode_ == 0) {
-        glLineWidth(1.5f);
-        glDrawElements(GL_LINES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
+        std::vector<uint32_t> wireIdx = buildSharpWireframeIndices(obj);
+        if (!wireIdx.empty()) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, wireIdx.size() * sizeof(uint32_t), wireIdx.data(), GL_STREAM_DRAW);
+            if (isSelected) {
+                glUniform3f(glGetUniformLocation(meshProgram_, "uColor"), 0.96f, 0.56f, 0.14f);
+            }
+            glLineWidth(1.8f);
+            glDrawElements(GL_LINES, static_cast<GLsizei>(wireIdx.size()), GL_UNSIGNED_INT, 0);
+        }
     } else {
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
     }
@@ -488,20 +564,23 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 camDir;
     computeCameraSigns(o, sx, sy, sz, camDir);
 
-    // Subtle translucent center orientation ring (Prisma3D style)
+    // Phase 1.7 Glitch #3 Fix: Camera-Facing Billboard Center Orientation Ring (never flattens at low pitch!)
     if (activeAxis_ == -1) {
+        Vec3 worldUp = (std::abs(camDir.y) < 0.96f) ? Vec3(0.0f, 1.0f, 0.0f) : Vec3(1.0f, 0.0f, 0.0f);
+        Vec3 camRight = cross(worldUp, camDir).normalized();
+        Vec3 camUp = cross(camDir, camRight).normalized();
         std::vector<float> ringVerts;
-        const int segs = 36;
-        float r = s * 0.44f;
+        const int segs = 40;
+        float r = s * 0.42f;
         for (int i = 0; i < segs; ++i) {
             float a = 2.0f * PI * i / segs;
-            ringVerts.insert(ringVerts.end(), {o.x + std::cos(a) * r, o.y, o.z + std::sin(a) * r});
+            Vec3 pt = o + (camRight * std::cos(a) + camUp * std::sin(a)) * r;
+            ringVerts.insert(ringVerts.end(), {pt.x, pt.y, pt.z});
         }
         glLineWidth(1.5f);
         drawGizmoMesh(ringVerts, {0.88f, 0.90f, 0.94f}, 0.28f, vp, GL_LINE_LOOP);
     }
 
-    // Crisp thinner shafts & sleek arrowheads
     float shaftR = s * 0.015f;
     float headR = s * 0.072f;
     float headLen = s * 0.24f;
@@ -512,7 +591,7 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 colY = (activeAxis_ == 1) ? Vec3(0.42f, 1.0f, 0.52f) : Vec3(0.22f, 0.80f, 0.36f);
     Vec3 colZ = (activeAxis_ == 2) ? Vec3(0.45f, 0.74f, 1.0f) : Vec3(0.20f, 0.54f, 0.98f);
 
-    // Active-Axis Isolation + Grazing-Angle Auto-Hide (Prisma3D style!)
+    // Active-Axis Isolation + Grazing-Angle Auto-Hide
     bool hideX = (activeAxis_ == -1 && std::abs(camDir.x) > 0.90f);
     bool hideY = (activeAxis_ == -1 && std::abs(camDir.y) > 0.90f);
     bool hideZ = (activeAxis_ == -1 && std::abs(camDir.z) > 0.90f);
@@ -522,7 +601,7 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     bool showZ = (activeAxis_ == 2) || (activeAxis_ == -1 && !hideZ);
 
     std::vector<float> vx, vy, vz;
-    if (activeTool_ == 1) { // MOVE: Camera-Facing Thin Shafts + Sharp Arrow Cones
+    if (activeTool_ == 1) { // MOVE
         if (showX) {
             Vec3 d{sx, 0, 0};
             buildCylinder(vx, o + d * startOff, o + d * shaftEnd, shaftR);
@@ -538,16 +617,17 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
             buildCylinder(vz, o + d * startOff, o + d * shaftEnd, shaftR);
             buildCone(vz, o + d * shaftEnd, o + d * (shaftEnd + headLen), headR);
         }
-    } else if (activeTool_ == 2) { // ROTATE: Camera-Facing Strictly 3 Curved Double-Headed Arcs!
-        float rad = s * 0.96f;
-        float tubeR = s * 0.020f;
-        bool rShowX = (activeAxis_ == -1 || activeAxis_ == 0);
-        bool rShowY = (activeAxis_ == -1 || activeAxis_ == 1);
-        bool rShowZ = (activeAxis_ == -1 || activeAxis_ == 2);
+    } else if (activeTool_ == 2) {
+        // Phase 1.7 Glitch #2 & #4 Fix: Tighter radius (0.78*s) + Edge-on Grazing Auto-Hide!
+        float rad = s * 0.78f;
+        float tubeR = s * 0.019f;
+        bool rShowX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.16f);
+        bool rShowY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.16f);
+        bool rShowZ = (activeAxis_ == 2) || (activeAxis_ == -1 && std::abs(camDir.z) >= 0.16f);
         if (rShowX) buildCurvedRotateArc(vx, o, {0, sy, 0}, {0, 0, sz}, rad, tubeR); // Red X in YZ plane
         if (rShowY) buildCurvedRotateArc(vy, o, {sx, 0, 0}, {0, 0, sz}, rad, tubeR); // Green Y in XZ plane
         if (rShowZ) buildCurvedRotateArc(vz, o, {sx, 0, 0}, {0, sy, 0}, rad, tubeR); // Blue Z in XY plane
-    } else if (activeTool_ == 3) { // SCALE: Camera-Facing Thin Shafts + Cube Tips
+    } else if (activeTool_ == 3) { // SCALE
         float cubeH = s * 0.072f;
         if (showX) {
             Vec3 d{sx, 0, 0};
@@ -615,13 +695,20 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
             if (d < bestDist) { bestDist = d; hit = i; }
         }
     } else if (activeTool_ == 2) {
-        float rad = s * 0.96f;
+        // Matches Glitch #2 & #4 Fix: rad = s * 0.78f + skip edge-on hidden arcs!
+        float rad = s * 0.78f;
+        bool arcHidden[3] = {
+            std::abs(camDir.x) < 0.16f,
+            std::abs(camDir.y) < 0.16f,
+            std::abs(camDir.z) < 0.16f
+        };
         Vec3 us[3] = {{0, sy, 0}, {sx, 0, 0}, {sx, 0, 0}};
         Vec3 vs[3] = {{0, 0, sz}, {0, 0, sz}, {0, sy, 0}};
         for (int axis = 0; axis < 3; ++axis) {
+            if (arcHidden[axis]) continue;
             for (int k = 0; k < 6; ++k) {
-                float d0 = deg2rad(16.0f + 58.0f * k / 6.0f);
-                float d1 = deg2rad(16.0f + 58.0f * (k + 1) / 6.0f);
+                float d0 = deg2rad(18.0f + 54.0f * k / 6.0f);
+                float d1 = deg2rad(18.0f + 54.0f * (k + 1) / 6.0f);
                 Vec3 a = projectToScreen(o + (us[axis] * std::cos(d0) + vs[axis] * std::sin(d0)) * rad, vp);
                 Vec3 b = projectToScreen(o + (us[axis] * std::cos(d1) + vs[axis] * std::sin(d1)) * rad, vp);
                 float dist = distPointToSegment(normX, normY, a.x, a.y, b.x, b.y);
@@ -664,19 +751,19 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
     float slen = std::hypot(screenX, screenY);
     float proj = (slen > 1e-3f) ? ((dx * screenX + dy * screenY) / slen) : (dx - dy);
 
-    if (activeTool_ == 1) { // Move ONLY along active axis
+    if (activeTool_ == 1) {
         float speed = distance_ * 0.0024f;
         dragAccum_ += proj * speed;
         float applied = snapEnabled_ ? (std::round(dragAccum_ / 0.5f) * 0.5f) : dragAccum_;
         sel->position = dragStartPos_ + axisVec * applied;
-    } else if (activeTool_ == 2) { // Rotate ONLY around active axis
+    } else if (activeTool_ == 2) {
         dragAccum_ += (dx - dy) * 0.55f;
         float applied = snapEnabled_ ? (std::round(dragAccum_ / 15.0f) * 15.0f) : dragAccum_;
         sel->rotation = dragStartRot_;
         if (activeAxis_ == 0) sel->rotation.x += applied;
         else if (activeAxis_ == 1) sel->rotation.y += applied;
         else sel->rotation.z += applied;
-    } else if (activeTool_ == 3) { // Scale ONLY along active axis (outward pull always scales up)
+    } else if (activeTool_ == 3) {
         dragAccum_ += (proj * dragAxisSign_) * 0.0055f;
         float applied = snapEnabled_ ? (std::round(dragAccum_ / 0.25f) * 0.25f) : dragAccum_;
         sel->scale = dragStartScl_;
@@ -725,9 +812,9 @@ void ForgeEngine::resetCamera() {
 void ForgeEngine::setCameraPreset(int preset) {
     if (preset == 0) { resetCamera(); return; }
     std::lock_guard<std::mutex> lock(mutex_);
-    if (preset == 1) { yaw_ = 0.0f; pitch_ = 0.0f; }        // Front (Z)
-    else if (preset == 2) { yaw_ = 90.0f; pitch_ = 0.0f; }  // Right (X)
-    else if (preset == 3) { yaw_ = 0.0f; pitch_ = 85.0f; }  // Top (Y)
+    if (preset == 1) { yaw_ = 0.0f; pitch_ = 0.0f; }
+    else if (preset == 2) { yaw_ = 90.0f; pitch_ = 0.0f; }
+    else if (preset == 3) { yaw_ = 0.0f; pitch_ = 85.0f; }
 }
 
 void ForgeEngine::setOrtho(bool ortho) {
@@ -781,19 +868,97 @@ bool ForgeEngine::redo() {
     return true;
 }
 
+static const char* kPrimitiveNames[20] = {
+    "Cube", "Sphere", "Cylinder", "Cone", "Plane", "Torus", "Pyramid", "Capsule",
+    "Circle2D", "Triangle2D", "Ring2D", "Star2D", "Arch2D", "Hexagon2D",
+    "ToyCar", "PineTree", "CozyHouse", "Rocket", "Chair", "Human"
+};
+
+void ForgeEngine::resetScene(int starterPrimitiveType) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    objects_.clear();
+    undoStack_.clear();
+    redoStack_.clear();
+    nextId_ = 1;
+    selectedId_ = -1;
+    activeAxis_ = -1;
+    yaw_ = 42.0f;
+    pitch_ = 28.0f;
+    distance_ = 5.0f;
+    target_ = {0.0f, 0.5f, 0.0f};
+
+    if (starterPrimitiveType >= 0 && starterPrimitiveType < 20) {
+        int id = nextId_++;
+        SceneObject obj = createPrimitive(
+            static_cast<PrimitiveType>(starterPrimitiveType),
+            id,
+            kPrimitiveNames[starterPrimitiveType]
+        );
+        objects_.push_back(obj);
+        selectedId_ = id;
+        target_ = obj.position;
+    }
+}
+
 int ForgeEngine::addPrimitive(int primitiveType) {
     std::lock_guard<std::mutex> lock(mutex_);
     pushUndoSnapshot();
-    const char* names[] = {"Cube", "Sphere", "Cylinder", "Cone", "Plane", "Torus"};
-    int idx = std::clamp(primitiveType, 0, 5);
+    int idx = std::clamp(primitiveType, 0, 19);
     int id = nextId_++;
-    std::string nm = std::string(names[idx]) + "." + std::to_string(id);
+    std::string nm = std::string(kPrimitiveNames[idx]) + "." + std::to_string(id);
     SceneObject obj = createPrimitive(static_cast<PrimitiveType>(idx), id, nm);
-    obj.position.x = ((id - 1) % 3) * 0.75f - 0.75f;
-    if (id == 1) obj.position.x = 0.0f;
+    if (!objects_.empty()) {
+        obj.position.x = ((id - 1) % 3) * 0.85f - 0.85f;
+    }
     objects_.push_back(obj);
     selectedId_ = id;
     return id;
+}
+
+int ForgeEngine::importOBJ(const std::string& objText, const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    SceneObject obj;
+    int id = nextId_;
+    std::string cleanName = name.empty() ? ("ImportedOBJ." + std::to_string(id)) : name;
+    if (!importOBJMesh(objText, id, cleanName, obj)) return -1;
+    pushUndoSnapshot();
+    nextId_++;
+    objects_.push_back(std::move(obj));
+    selectedId_ = id;
+    target_ = objects_.back().position;
+    return id;
+}
+
+int ForgeEngine::importSTL(const uint8_t* data, size_t size, const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    SceneObject obj;
+    int id = nextId_;
+    std::string cleanName = name.empty() ? ("ImportedSTL." + std::to_string(id)) : name;
+    if (!importSTLMesh(data, size, id, cleanName, obj)) return -1;
+    pushUndoSnapshot();
+    nextId_++;
+    objects_.push_back(std::move(obj));
+    selectedId_ = id;
+    target_ = objects_.back().position;
+    return id;
+}
+
+bool ForgeEngine::loadF3D(const std::string& jsonText) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<SceneObject> loaded;
+    int newNextId = 1;
+    if (!importSceneFromF3D(jsonText, loaded, newNextId)) return false;
+    objects_ = std::move(loaded);
+    nextId_ = std::max(newNextId, 1);
+    undoStack_.clear();
+    redoStack_.clear();
+    activeAxis_ = -1;
+    selectedId_ = objects_.empty() ? -1 : objects_.front().id;
+    yaw_ = 42.0f;
+    pitch_ = 28.0f;
+    distance_ = 5.0f;
+    target_ = objects_.empty() ? Vec3{0.0f, 0.5f, 0.0f} : objects_.front().position;
+    return true;
 }
 
 void ForgeEngine::duplicateSelected() {
@@ -891,7 +1056,7 @@ std::string ForgeEngine::getSceneStateJson() {
     for (size_t i = 0; i < objects_.size(); ++i) {
         const auto& o = objects_[i];
         ss << "{\"id\":" << o.id
-           << ",\"name\":\"" << o.name << "\""
+           << ",\"name\":\"" << escapeJson(o.name) << "\""
            << ",\"visible\":" << (o.visible ? "true" : "false")
            << ",\"px\":" << o.position.x << ",\"py\":" << o.position.y << ",\"pz\":" << o.position.z
            << ",\"rx\":" << o.rotation.x << ",\"ry\":" << o.rotation.y << ",\"rz\":" << o.rotation.z

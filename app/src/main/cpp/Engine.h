@@ -4,6 +4,7 @@
 #include <vector>
 #include <string>
 #include <mutex>
+#include <cstdint>
 
 namespace forge {
 
@@ -33,7 +34,11 @@ public:
     void tapSelect(float normX, float normY);
 
     // Scene operations
-    int addPrimitive(int primitiveType);
+    void resetScene(int starterPrimitiveType); // -1 = empty scene, 0..19 = spawn starter asset
+    int addPrimitive(int primitiveType);       // 0..19 (3D shapes, 2D shapes, Low-Poly models)
+    int importOBJ(const std::string& objText, const std::string& name);
+    int importSTL(const uint8_t* data, size_t size, const std::string& name);
+    bool loadF3D(const std::string& jsonText);
     void duplicateSelected();
     void deleteSelected();
     void selectObjectById(int id);

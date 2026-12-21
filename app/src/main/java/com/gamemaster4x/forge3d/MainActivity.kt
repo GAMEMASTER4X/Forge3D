@@ -1,18 +1,35 @@
 package com.gamemaster4x.forge3d
 
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.gamemaster4x.forge3d.data.ForgeProject
+import com.gamemaster4x.forge3d.data.ProjectRepository
 import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
+import com.gamemaster4x.forge3d.ui.HomeScreen
+import com.gamemaster4x.forge3d.ui.OrangePulseSplashOverlay
 
 class MainActivity : ComponentActivity() {
 
+    private lateinit var repo: ProjectRepository
     private var pendingExportData: String = ""
+    private var pendingBackupProjectId: String? = null
+    private var pendingImportMode: String = "ADD_TO_SCENE" // "ADD_TO_SCENE" | "NEW_PROJECT" | "RESTORE_BACKUP"
+    private var pendingImportProjectName: String = ""
+
+    private var onProjectsChanged: (() -> Unit)? = null
+    private var onSceneImported: ((ForgeProject?) -> Unit)? = null
 
     private val saveDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -22,28 +39,261 @@ class MainActivity : ComponentActivity() {
                 contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(pendingExportData.toByteArray(Charsets.UTF_8))
                 }
-                Toast.makeText(this, "Exported successfully!", Toast.LENGTH_SHORT).show()
+                pendingBackupProjectId?.let { id ->
+                    repo.markBackedUp(id)
+                    onProjectsChanged?.invoke()
+                }
+                pendingBackupProjectId = null
+                Toast.makeText(this, "Saved to storage successfully!", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private val openDocLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handleImportedUri(uri)
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        var name = "ImportedModel"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) name = cursor.getString(idx) ?: name
+            }
+        }
+        return name
+    }
+
+    private fun handleImportedUri(uri: Uri) {
+        try {
+            val fileName = resolveDisplayName(uri)
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            val baseName = fileName.substringBeforeLast('.').ifBlank { "Imported" }
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.isEmpty()) {
+                Toast.makeText(this, "File is empty or unreadable.", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            if (pendingImportMode == "NEW_PROJECT") {
+                NativeEngine.resetScene(-1)
+            }
+
+            val ok: Boolean = when (ext) {
+                "obj" -> {
+                    val text = bytes.toString(Charsets.UTF_8)
+                    NativeEngine.importOBJ(text, baseName) >= 0
+                }
+                "stl" -> {
+                    NativeEngine.importSTL(bytes, baseName) >= 0
+                }
+                "f3d", "json" -> {
+                    val text = bytes.toString(Charsets.UTF_8)
+                    NativeEngine.loadF3D(text)
+                }
+                else -> {
+                    // Fallback sniff: try JSON/F3D, then OBJ, then binary STL
+                    val text = bytes.toString(Charsets.UTF_8)
+                    when {
+                        text.trimStart().startsWith("{") -> NativeEngine.loadF3D(text)
+                        text.contains("\nv ") || text.startsWith("v ") -> NativeEngine.importOBJ(text, baseName) >= 0
+                        else -> NativeEngine.importSTL(bytes, baseName) >= 0
+                    }
+                }
+            }
+
+            if (!ok) {
+                Toast.makeText(this, "Unsupported or invalid 3D file (.obj / .stl / .f3d).", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            val snap = NativeEngine.fetchSnapshot()
+            if (pendingImportMode == "NEW_PROJECT" || pendingImportMode == "RESTORE_BACKUP") {
+                val projName = if (pendingImportProjectName.isNotBlank()) pendingImportProjectName else baseName
+                val created = repo.createProject(
+                    name = projName,
+                    starterTypeId = -1,
+                    f3dJson = NativeEngine.exportF3D(),
+                    objectCount = snap.objects.size,
+                    triCount = snap.totalTris
+                )
+                onProjectsChanged?.invoke()
+                onSceneImported?.invoke(created)
+                Toast.makeText(this, "Opened $projName!", Toast.LENGTH_SHORT).show()
+            } else {
+                onSceneImported?.invoke(null)
+                Toast.makeText(this, "Imported $fileName!", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableFullscreenImmersive()
+        repo = ProjectRepository(this)
 
         setContent {
-            ForgeStudioScreen(
-                onRequestExportObj = {
-                    pendingExportData = NativeEngine.exportOBJ()
-                    saveDocLauncher.launch("forge3d_model.obj")
-                },
-                onRequestExportF3d = {
-                    pendingExportData = NativeEngine.exportF3D()
-                    saveDocLauncher.launch("forge3d_scene.f3d")
+            var showSplash by remember { mutableStateOf(true) }
+            var projects by remember { mutableStateOf(repo.listProjects()) }
+            var activeProject by remember { mutableStateOf<ForgeProject?>(null) }
+            var sceneVersion by remember { mutableIntStateOf(0) }
+            var suggestedName by remember { mutableStateOf(repo.generateUniqueProjectName()) }
+
+            fun reloadProjects() {
+                projects = repo.listProjects()
+                suggestedName = repo.generateUniqueProjectName()
+                activeProject?.let { cur ->
+                    activeProject = projects.firstOrNull { it.id == cur.id } ?: cur
                 }
-            )
+            }
+
+            fun persistActiveProject() {
+                val proj = activeProject ?: return
+                val snap = NativeEngine.fetchSnapshot()
+                repo.saveProjectScene(
+                    projectId = proj.id,
+                    f3dJson = NativeEngine.exportF3D(),
+                    objectCount = snap.objects.size,
+                    triCount = snap.totalTris
+                )
+                projects = repo.listProjects()
+            }
+
+            DisposableEffect(Unit) {
+                onProjectsChanged = { reloadProjects() }
+                onSceneImported = { created ->
+                    if (created != null) {
+                        activeProject = created
+                    } else {
+                        persistActiveProject()
+                    }
+                    sceneVersion++
+                }
+                onDispose {
+                    onProjectsChanged = null
+                    onSceneImported = null
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                val current = activeProject
+                if (current == null) {
+                    HomeScreen(
+                        projects = projects,
+                        suggestedProjectName = suggestedName,
+                        onRefreshSuggestedName = {
+                            val next = repo.generateUniqueProjectName()
+                            suggestedName = next
+                            next
+                        },
+                        onCreateProject = { name, starterTypeId ->
+                            NativeEngine.resetScene(starterTypeId)
+                            val snap = NativeEngine.fetchSnapshot()
+                            val created = repo.createProject(
+                                name = name,
+                                starterTypeId = starterTypeId,
+                                f3dJson = NativeEngine.exportF3D(),
+                                objectCount = snap.objects.size,
+                                triCount = snap.totalTris
+                            )
+                            reloadProjects()
+                            activeProject = created
+                            sceneVersion++
+                        },
+                        onOpenProject = { proj ->
+                            val savedF3d = repo.readProjectF3d(proj.id)
+                            if (savedF3d != null && NativeEngine.loadF3D(savedF3d)) {
+                                activeProject = proj
+                                sceneVersion++
+                            } else {
+                                NativeEngine.resetScene(proj.starterTypeId)
+                                activeProject = proj
+                                sceneVersion++
+                            }
+                        },
+                        onRenameProject = { proj, newName ->
+                            repo.renameProject(proj.id, newName)
+                            reloadProjects()
+                        },
+                        onDuplicateProject = { proj ->
+                            repo.duplicateProject(proj.id)
+                            reloadProjects()
+                        },
+                        onDeleteProject = { proj ->
+                            repo.deleteProject(proj.id)
+                            reloadProjects()
+                        },
+                        onBackupProjectF3d = { proj ->
+                            val f3d = repo.readProjectF3d(proj.id) ?: NativeEngine.exportF3D()
+                            pendingExportData = f3d
+                            pendingBackupProjectId = proj.id
+                            saveDocLauncher.launch("${proj.name}.f3d")
+                        },
+                        onExportProjectObj = { proj ->
+                            val savedF3d = repo.readProjectF3d(proj.id)
+                            if (savedF3d != null) NativeEngine.loadF3D(savedF3d)
+                            pendingExportData = NativeEngine.exportOBJ()
+                            pendingBackupProjectId = null
+                            saveDocLauncher.launch("${proj.name}.obj")
+                        },
+                        onRequestImportFile = { projName ->
+                            pendingImportMode = "NEW_PROJECT"
+                            pendingImportProjectName = projName
+                            openDocLauncher.launch(arrayOf("*/*"))
+                        },
+                        onRequestRestoreBackup = {
+                            pendingImportMode = "RESTORE_BACKUP"
+                            pendingImportProjectName = ""
+                            openDocLauncher.launch(arrayOf("*/*"))
+                        }
+                    )
+                } else {
+                    ForgeStudioScreen(
+                        projectName = current.name,
+                        sceneVersion = sceneVersion,
+                        onBackHome = {
+                            persistActiveProject()
+                            activeProject = null
+                            reloadProjects()
+                        },
+                        onRenameProject = { newName ->
+                            val updated = repo.renameProject(current.id, newName)
+                            if (updated != null) activeProject = updated
+                            reloadProjects()
+                        },
+                        onSaveLocalNow = { persistActiveProject() },
+                        onRequestExportObj = {
+                            pendingExportData = NativeEngine.exportOBJ()
+                            pendingBackupProjectId = null
+                            saveDocLauncher.launch("${current.name}.obj")
+                        },
+                        onRequestBackupF3d = {
+                            persistActiveProject()
+                            pendingExportData = NativeEngine.exportF3D()
+                            pendingBackupProjectId = current.id
+                            saveDocLauncher.launch("${current.name}.f3d")
+                        },
+                        onRequestImportFile = {
+                            pendingImportMode = "ADD_TO_SCENE"
+                            pendingImportProjectName = ""
+                            openDocLauncher.launch(arrayOf("*/*"))
+                        }
+                    )
+                }
+
+                // ~0.85s Opening Animation #1: Orange Pulse & Reveal!
+                if (showSplash) {
+                    OrangePulseSplashOverlay(onFinished = { showSplash = false })
+                }
+            }
         }
     }
 

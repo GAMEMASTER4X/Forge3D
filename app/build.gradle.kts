@@ -12,8 +12,8 @@ android {
         applicationId = "com.gamemaster4x.forge3d"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.6-phase1.6"
+        versionCode = 3
+        versionName = "0.1.7-phase1.7"
 
         externalNativeBuild {
             cmake {
@@ -63,4 +63,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+    // Full official Lucide Icon Library (MIT/ISC, compiled offline into APK)
+    implementation("com.composables:icons-lucide-cmp:2.2.1")
 }
