@@ -197,7 +197,7 @@ fun ForgeStudioScreen(
         // 1. Live OpenGL ES 3.0 3D Viewport
         AndroidView(
             factory = { ctx ->
-                ForgeViewport(ctx) { refresh() }.also { viewportRef = it }
+                ForgeViewport(context = ctx, onSceneMutated = { refresh() }).also { viewportRef = it }
             },
             modifier = Modifier.fillMaxSize()
         )
