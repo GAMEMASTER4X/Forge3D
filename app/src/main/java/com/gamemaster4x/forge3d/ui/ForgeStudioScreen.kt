@@ -95,7 +95,7 @@ fun ForgeStudioScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Image(
-                painter = painterResource(id = R.mipmap.ic_launcher_round),
+                painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.ic_launcher_foreground),
                 contentDescription = "Forge3D",
                 modifier = Modifier.size(24.dp).clip(CircleShape)
             )
