@@ -11,6 +11,13 @@ data class SceneObjectInfo(
     val rx: Float, val ry: Float, val rz: Float,
     val sx: Float, val sy: Float, val sz: Float,
     val cr: Float, val cg: Float, val cb: Float,
+    val roughness: Float = 0.45f,
+    val metallic: Float = 0.05f,
+    val emission: Float = 0.0f,
+    val alpha: Float = 1.0f,
+    val lightType: Int = 2,
+    val lightIntensity: Float = 1.4f,
+    val cameraFov: Float = 48.0f,
     val tris: Int
 )
 
@@ -19,6 +26,8 @@ data class SceneSnapshot(
     val activeAxis: Int = -1,
     val activeCameraId: Int = -1,
     val lightPreset: Int = 0,
+    val backdropPreset: Int = 0,
+    val wireframeOverlay: Boolean = false,
     val totalTris: Int = 0,
     val isOrtho: Boolean = false,
     val snapEnabled: Boolean = false,
@@ -44,6 +53,7 @@ object NativeEngine {
     external fun orbit(dx: Float, dy: Float)
     external fun pan(dx: Float, dy: Float)
     external fun zoom(factor: Float)
+    external fun focusSelected()
     external fun setCameraPreset(preset: Int)
     external fun setOrtho(ortho: Boolean)
     external fun setSnapEnabled(enabled: Boolean)
@@ -73,6 +83,9 @@ object NativeEngine {
         sx: Float, sy: Float, sz: Float
     )
     external fun setSelectedColor(r: Float, g: Float, b: Float)
+    external fun setSelectedMaterial(roughness: Float, metallic: Float, emission: Float, alpha: Float)
+    external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
+    external fun setCameraFov(id: Int, fov: Float)
 
     external fun applyExtrude(distance: Float)
     external fun applyInset(factor: Float)
@@ -83,6 +96,9 @@ object NativeEngine {
     external fun setActiveTool(tool: Int)
     external fun setShadingMode(mode: Int)
     external fun setLightPreset(preset: Int)
+    external fun setWireframeOverlay(on: Boolean)
+    external fun setBackdropPreset(preset: Int)
+    external fun setCleanRenderMode(clean: Boolean)
 
     external fun undo(): Boolean
     external fun redo(): Boolean
@@ -116,6 +132,13 @@ object NativeEngine {
                             cr = o.getDouble("cr").toFloat(),
                             cg = o.getDouble("cg").toFloat(),
                             cb = o.getDouble("cb").toFloat(),
+                            roughness = o.optDouble("rough", 0.45).toFloat(),
+                            metallic = o.optDouble("metal", 0.05).toFloat(),
+                            emission = o.optDouble("emit", 0.0).toFloat(),
+                            alpha = o.optDouble("alpha", 1.0).toFloat(),
+                            lightType = o.optInt("ltype", 2),
+                            lightIntensity = o.optDouble("lint", 1.4).toFloat(),
+                            cameraFov = o.optDouble("fov", 48.0).toFloat(),
                             tris = o.getInt("tris")
                         )
                     )
@@ -126,6 +149,8 @@ object NativeEngine {
                 activeAxis = root.optInt("activeAxis", -1),
                 activeCameraId = root.optInt("activeCameraId", -1),
                 lightPreset = root.optInt("lightPreset", 0),
+                backdropPreset = root.optInt("backdropPreset", 0),
+                wireframeOverlay = root.optBoolean("wireframeOverlay", false),
                 totalTris = root.getInt("totalTris"),
                 isOrtho = root.optBoolean("isOrtho", false),
                 snapEnabled = root.optBoolean("snapEnabled", false),

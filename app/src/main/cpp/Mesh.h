@@ -21,7 +21,7 @@ enum class PrimitiveType {
     Torus = 5,
     Pyramid = 6,
     Capsule = 7,
-    // 2D Shapes (8-13)
+    // 2D Shapes (8-13) — Thin 0.02m Slabs in XY plane (Z-Up)
     Circle2D = 8,
     Triangle2D = 9,
     Ring2D = 10,
@@ -46,15 +46,28 @@ struct SceneObject {
     std::string name;
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
-    Vec3 position{0.0f, 0.5f, 0.0f};
+    Vec3 position{0.0f, 0.0f, 0.5f}; // Blender Z-Up default
     Vec3 rotation{0.0f, 0.0f, 0.0f};
     Vec3 scale{1.0f, 1.0f, 1.0f};
     Vec3 color{0.72f, 0.74f, 0.78f};
     bool visible = true;
     int selectedFace = 0;
 
+    // Phase 1.9 PBR Material, Multi-Light & Camera Properties
+    float roughness = 0.45f;     // 0.05..1.0
+    float metallic = 0.05f;      // 0.0..1.0
+    float emission = 0.0f;       // 0.0..2.0
+    float alpha = 1.0f;          // 0.1..1.0
+    int lightType = 0;           // 0=Point, 1=Sun, 2=Spot
+    float lightIntensity = 1.2f; // 0.0..4.0
+    float cameraFov = 48.0f;     // 20.0..100.0 deg
+
     Mat4 getModelMatrix() const {
         return Mat4::modelMatrix(position, rotation, scale);
+    }
+
+    Mat3 getNormalMatrix() const {
+        return Mat4::normalMatrix(rotation, scale);
     }
 
     int triangleCount() const {

@@ -1,5 +1,7 @@
 package com.gamemaster4x.forge3d
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -19,17 +21,20 @@ import com.gamemaster4x.forge3d.data.ProjectRepository
 import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
 import com.gamemaster4x.forge3d.ui.HomeScreen
 import com.gamemaster4x.forge3d.ui.OrangePulseSplashOverlay
+import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var repo: ProjectRepository
     private var pendingExportData: String = ""
+    private var pendingExportPngBytes: ByteArray? = null
     private var pendingBackupProjectId: String? = null
-    private var pendingImportMode: String = "ADD_TO_SCENE" // "ADD_TO_SCENE" | "NEW_PROJECT" | "RESTORE_BACKUP"
+    private var pendingImportMode: String = "ADD_TO_SCENE"
     private var pendingImportProjectName: String = ""
 
     private var onProjectsChanged: (() -> Unit)? = null
     private var onSceneImported: ((ForgeProject?) -> Unit)? = null
+    private var onReferenceImagePicked: ((Bitmap?) -> Unit)? = null
 
     private val saveDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -37,17 +42,31 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             try {
                 contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExportData.toByteArray(Charsets.UTF_8))
+                    val png = pendingExportPngBytes
+                    if (png != null) {
+                        out.write(png)
+                    } else {
+                        out.write(pendingExportData.toByteArray(Charsets.UTF_8))
+                    }
                 }
                 pendingBackupProjectId?.let { id ->
                     repo.markBackedUp(id)
                     onProjectsChanged?.invoke()
                 }
+                val wasPng = pendingExportPngBytes != null
+                pendingExportPngBytes = null
                 pendingBackupProjectId = null
-                Toast.makeText(this, "Saved to storage successfully!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this,
+                    if (wasPng) "Rendered PNG saved!" else "Saved to storage successfully!",
+                    Toast.LENGTH_SHORT
+                ).show()
             } catch (e: Exception) {
+                pendingExportPngBytes = null
                 Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
+        } else {
+            pendingExportPngBytes = null
         }
     }
 
@@ -56,6 +75,24 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             handleImportedUri(uri)
+        }
+    }
+
+    private val pickRefImageLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bmp = contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+                onReferenceImagePicked?.invoke(bmp)
+                if (bmp != null) {
+                    Toast.makeText(this, "Reference image pinned!", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "Could not load image: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -86,19 +123,10 @@ class MainActivity : ComponentActivity() {
             }
 
             val ok: Boolean = when (ext) {
-                "obj" -> {
-                    val text = bytes.toString(Charsets.UTF_8)
-                    NativeEngine.importOBJ(text, baseName) >= 0
-                }
-                "stl" -> {
-                    NativeEngine.importSTL(bytes, baseName) >= 0
-                }
-                "f3d", "json" -> {
-                    val text = bytes.toString(Charsets.UTF_8)
-                    NativeEngine.loadF3D(text)
-                }
+                "obj" -> NativeEngine.importOBJ(bytes.toString(Charsets.UTF_8), baseName) >= 0
+                "stl" -> NativeEngine.importSTL(bytes, baseName) >= 0
+                "f3d", "json" -> NativeEngine.loadF3D(bytes.toString(Charsets.UTF_8))
                 else -> {
-                    // Fallback sniff: try JSON/F3D, then OBJ, then binary STL
                     val text = bytes.toString(Charsets.UTF_8)
                     when {
                         text.trimStart().startsWith("{") -> NativeEngine.loadF3D(text)
@@ -146,6 +174,7 @@ class MainActivity : ComponentActivity() {
             var activeProject by remember { mutableStateOf<ForgeProject?>(null) }
             var sceneVersion by remember { mutableIntStateOf(0) }
             var suggestedName by remember { mutableStateOf(repo.generateUniqueProjectName()) }
+            var referenceBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
             fun reloadProjects() {
                 projects = repo.listProjects()
@@ -155,7 +184,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun persistActiveProject() {
+            fun persistActiveProject(thumbnail: Bitmap? = null) {
                 val proj = activeProject ?: return
                 val snap = NativeEngine.fetchSnapshot()
                 repo.saveProjectScene(
@@ -164,6 +193,9 @@ class MainActivity : ComponentActivity() {
                     objectCount = snap.objects.size,
                     triCount = snap.totalTris
                 )
+                if (thumbnail != null) {
+                    repo.saveThumbnail(proj.id, thumbnail)
+                }
                 projects = repo.listProjects()
             }
 
@@ -177,9 +209,13 @@ class MainActivity : ComponentActivity() {
                     }
                     sceneVersion++
                 }
+                onReferenceImagePicked = { bmp ->
+                    if (bmp != null) referenceBitmap = bmp
+                }
                 onDispose {
                     onProjectsChanged = null
                     onSceneImported = null
+                    onReferenceImagePicked = null
                 }
             }
 
@@ -233,6 +269,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onBackupProjectF3d = { proj ->
                             val f3d = repo.readProjectF3d(proj.id) ?: NativeEngine.exportF3D()
+                            pendingExportPngBytes = null
                             pendingExportData = f3d
                             pendingBackupProjectId = proj.id
                             saveDocLauncher.launch("${proj.name}.f3d")
@@ -240,6 +277,7 @@ class MainActivity : ComponentActivity() {
                         onExportProjectObj = { proj ->
                             val savedF3d = repo.readProjectF3d(proj.id)
                             if (savedF3d != null) NativeEngine.loadF3D(savedF3d)
+                            pendingExportPngBytes = null
                             pendingExportData = NativeEngine.exportOBJ()
                             pendingBackupProjectId = null
                             saveDocLauncher.launch("${proj.name}.obj")
@@ -259,8 +297,13 @@ class MainActivity : ComponentActivity() {
                     ForgeStudioScreen(
                         projectName = current.name,
                         sceneVersion = sceneVersion,
-                        onBackHome = {
-                            persistActiveProject()
+                        referenceBitmap = referenceBitmap,
+                        onClearReferenceImage = { referenceBitmap = null },
+                        onRequestPickReferenceImage = {
+                            pickRefImageLauncher.launch(arrayOf("image/*"))
+                        },
+                        onBackHome = { thumbBmp ->
+                            persistActiveProject(thumbBmp)
                             activeProject = null
                             reloadProjects()
                         },
@@ -269,17 +312,28 @@ class MainActivity : ComponentActivity() {
                             if (updated != null) activeProject = updated
                             reloadProjects()
                         },
-                        onSaveLocalNow = { persistActiveProject() },
+                        onSaveLocalNow = { thumbBmp ->
+                            persistActiveProject(thumbBmp)
+                        },
                         onRequestExportObj = {
+                            pendingExportPngBytes = null
                             pendingExportData = NativeEngine.exportOBJ()
                             pendingBackupProjectId = null
                             saveDocLauncher.launch("${current.name}.obj")
                         },
                         onRequestBackupF3d = {
                             persistActiveProject()
+                            pendingExportPngBytes = null
                             pendingExportData = NativeEngine.exportF3D()
                             pendingBackupProjectId = current.id
                             saveDocLauncher.launch("${current.name}.f3d")
+                        },
+                        onRequestSaveRenderPng = { renderedBitmap ->
+                            val baos = ByteArrayOutputStream()
+                            renderedBitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                            pendingExportPngBytes = baos.toByteArray()
+                            pendingBackupProjectId = null
+                            saveDocLauncher.launch("${current.name}_render.png")
                         },
                         onRequestImportFile = {
                             pendingImportMode = "ADD_TO_SCENE"
@@ -289,7 +343,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // ~0.85s Opening Animation #1: Orange Pulse & Reveal!
                 if (showSplash) {
                     OrangePulseSplashOverlay(onFinished = { showSplash = false })
                 }

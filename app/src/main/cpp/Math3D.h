@@ -8,6 +8,14 @@ namespace forge {
 constexpr float PI = 3.14159265358979323846f;
 inline float deg2rad(float d) { return d * PI / 180.0f; }
 
+// Keep rotation degrees cleanly wrapped in [0.0, 360.0)
+inline float wrapAngle360(float d) {
+    float r = std::fmod(d, 360.0f);
+    if (r < 0.0f) r += 360.0f;
+    if (r >= 359.999f || std::abs(r) < 1e-4f) r = 0.0f;
+    return r;
+}
+
 struct Vec3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
     Vec3() = default;
@@ -20,7 +28,7 @@ struct Vec3 {
     float length() const { return std::sqrt(x * x + y * y + z * z); }
     Vec3 normalized() const {
         float l = length();
-        return l > 1e-6f ? Vec3(x / l, y / l, z / l) : Vec3(0, 1, 0);
+        return l > 1e-6f ? Vec3(x / l, y / l, z / l) : Vec3(0, 0, 1);
     }
 };
 
@@ -28,6 +36,14 @@ inline float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + 
 inline Vec3 cross(const Vec3& a, const Vec3& b) {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
+
+struct Mat3 {
+    float m[9]; // Column-major 3x3 for OpenGL ES 3.0
+    Mat3() {
+        std::memset(m, 0, sizeof(m));
+        m[0] = m[4] = m[8] = 1.0f;
+    }
+};
 
 struct Mat4 {
     float m[16]; // Column-major for OpenGL ES 3.0
@@ -133,8 +149,24 @@ struct Mat4 {
         return {x, y, z};
     }
 
+    // Standard Blender Z-Up Euler XYZ model matrix: T * Rz * Ry * Rx * S
     static Mat4 modelMatrix(const Vec3& pos, const Vec3& rotDeg, const Vec3& scl) {
-        return translate(pos) * rotateY(rotDeg.y) * rotateX(rotDeg.x) * rotateZ(rotDeg.z) * scale(scl);
+        return translate(pos) * rotateZ(rotDeg.z) * rotateY(rotDeg.y) * rotateX(rotDeg.x) * scale(scl);
+    }
+
+    // Exact inverse-transpose 3x3 normal matrix for non-uniform scales (prevents outline/normal distortion!)
+    static Mat3 normalMatrix(const Vec3& rotDeg, const Vec3& scl) {
+        Vec3 invS{
+            1.0f / std::max(std::abs(scl.x), 1e-4f),
+            1.0f / std::max(std::abs(scl.y), 1e-4f),
+            1.0f / std::max(std::abs(scl.z), 1e-4f)
+        };
+        Mat4 n4 = rotateZ(rotDeg.z) * rotateY(rotDeg.y) * rotateX(rotDeg.x) * scale(invS);
+        Mat3 r;
+        r.m[0] = n4.m[0]; r.m[1] = n4.m[1]; r.m[2] = n4.m[2];
+        r.m[3] = n4.m[4]; r.m[4] = n4.m[5]; r.m[5] = n4.m[6];
+        r.m[6] = n4.m[8]; r.m[7] = n4.m[9]; r.m[8] = n4.m[10];
+        return r;
     }
 };
 

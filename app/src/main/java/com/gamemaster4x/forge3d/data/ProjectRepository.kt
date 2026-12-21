@@ -1,9 +1,11 @@
 package com.gamemaster4x.forge3d.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -14,7 +16,8 @@ data class ForgeProject(
     val objectCount: Int,
     val triCount: Int,
     val starterTypeId: Int = 0,
-    val lastBackupAt: Long = 0L
+    val lastBackupAt: Long = 0L,
+    val thumbnailPath: String? = null
 )
 
 class ProjectRepository(context: Context) {
@@ -34,6 +37,22 @@ class ProjectRepository(context: Context) {
         return "Project_${System.currentTimeMillis().toString().takeLast(10)}"
     }
 
+    fun thumbnailFile(projectId: String): File = File(rootDir, "${projectId}_thumb.png")
+
+    fun saveThumbnail(projectId: String, bitmap: Bitmap) {
+        try {
+            val targetW = 360
+            val targetH = ((bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)) * targetW).toInt().coerceIn(140, 260)
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            FileOutputStream(thumbnailFile(projectId)).use { out ->
+                scaled.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+            if (scaled !== bitmap) scaled.recycle()
+        } catch (_: Throwable) {
+            // Non-fatal thumbnail capture error
+        }
+    }
+
     fun listProjects(): List<ForgeProject> {
         if (!metaFile.exists()) return emptyList()
         return try {
@@ -41,15 +60,18 @@ class ProjectRepository(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val pid = o.getString("id")
+                    val thumb = thumbnailFile(pid)
                     add(
                         ForgeProject(
-                            id = o.getString("id"),
+                            id = pid,
                             name = o.getString("name"),
                             updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
                             objectCount = o.optInt("objectCount", 1),
                             triCount = o.optInt("triCount", 12),
                             starterTypeId = o.optInt("starterTypeId", 0),
-                            lastBackupAt = o.optLong("lastBackupAt", 0L)
+                            lastBackupAt = o.optLong("lastBackupAt", 0L),
+                            thumbnailPath = if (thumb.exists()) thumb.absolutePath else null
                         )
                     )
                 }
@@ -138,17 +160,23 @@ class ProjectRepository(context: Context) {
     fun duplicateProject(projectId: String): ForgeProject? {
         val src = listProjects().firstOrNull { it.id == projectId } ?: return null
         val f3d = readProjectF3d(projectId) ?: return null
-        return createProject(
+        val created = createProject(
             name = "${src.name}_copy",
             starterTypeId = src.starterTypeId,
             f3dJson = f3d,
             objectCount = src.objectCount,
             triCount = src.triCount
         )
+        val srcThumb = thumbnailFile(projectId)
+        if (srcThumb.exists()) {
+            try { srcThumb.copyTo(thumbnailFile(created.id), overwrite = true) } catch (_: Throwable) {}
+        }
+        return created
     }
 
     fun deleteProject(projectId: String) {
         sceneFile(projectId).delete()
+        thumbnailFile(projectId).delete()
         saveMeta(listProjects().filterNot { it.id == projectId })
     }
 

@@ -12,20 +12,32 @@
 
 namespace forge {
 
+// Clip-space / Screen-space uniform outline shader: NEVER explodes at 100x scale!
 static const char* kMeshVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 uniform mat4 uMVP;
 uniform mat4 uModel;
+uniform mat4 uVP;
+uniform mat3 uNormalMat;
 uniform float uOutlineExpand;
+uniform float uAspect;
 out vec3 vNormal;
 out vec3 vWorldPos;
 void main() {
-    vec3 pos = aPos + aNormal * uOutlineExpand;
-    vec4 wp = uModel * vec4(pos, 1.0);
+    vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
-    vNormal = normalize(mat3(uModel) * aNormal);
-    gl_Position = uMVP * vec4(pos, 1.0);
+    vec3 worldN = normalize(uNormalMat * aNormal);
+    vNormal = worldN;
+    vec4 clipPos = uMVP * vec4(aPos, 1.0);
+    if (uOutlineExpand > 0.0) {
+        vec4 clipN = uVP * vec4(worldN, 0.0);
+        vec2 dir2 = clipN.xy;
+        float len2 = length(dir2);
+        vec2 screenN = (len2 > 1e-5) ? (dir2 / len2) : vec2(0.0, 1.0);
+        clipPos.xy += vec2(screenN.x / max(uAspect, 0.2), screenN.y) * (uOutlineExpand * clipPos.w);
+    }
+    gl_Position = clipPos;
     gl_PointSize = 11.0;
 }
 )";
@@ -38,12 +50,22 @@ uniform vec3 uColor;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform int uShadingMode;
-uniform int uLightPreset; // 0=Studio, 1=Warm Sun, 2=Cool Rim, 3=Soft Ambient
-uniform int uPassType;    // 0=normal mesh, 1=solid orange outline, 2=orange vertex dots
+uniform int uLightPreset;
+uniform int uPassType;    // 0=mesh, 1=solid orange outline, 2=vertex dots, 3=wireframe overlay
+uniform float uRoughness;
+uniform float uMetallic;
+uniform float uEmission;
+uniform float uAlpha;
+uniform int uSceneLightCount;
+uniform vec3 uSceneLightPos[4];
+uniform vec3 uSceneLightCol[4];
+uniform float uSceneLightInt[4];
+uniform int uSceneLightType[4];
 out vec4 FragColor;
+
 void main() {
     if (uPassType == 1) {
-        FragColor = vec4(0.98, 0.52, 0.06, 1.0); // Single razor-sharp solid Blender Orange outline (zero shadow!)
+        FragColor = vec4(0.98, 0.52, 0.06, 1.0);
         return;
     }
     if (uPassType == 2) {
@@ -52,6 +74,11 @@ void main() {
         FragColor = vec4(1.0, 0.58, 0.10, 1.0);
         return;
     }
+    if (uPassType == 3) {
+        FragColor = vec4(0.09, 0.10, 0.12, 0.72);
+        return;
+    }
+
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
     if (uShadingMode == 0) {
@@ -59,43 +86,86 @@ void main() {
         return;
     }
     if (uShadingMode == 1) {
-        float hemi = 0.58 + 0.42 * clamp(dot(N, normalize(vec3(0.4, 0.9, 0.5))), -0.3, 1.0);
-        FragColor = vec4(uColor * hemi, 1.0);
+        float hemi = 0.56 + 0.44 * clamp(dot(N, normalize(vec3(0.4, -0.5, 0.85))), -0.3, 1.0);
+        FragColor = vec4(uColor * hemi + uColor * uEmission * 0.4, uAlpha);
         return;
     }
 
-    vec3 L1 = normalize(uLightDir);
-    vec3 L2 = normalize(vec3(-4.0, 2.0, -3.0));
-    vec3 tint = vec3(1.0, 1.0, 1.0);
-    float ambient = 0.26;
-    float keyStrength = 0.70;
-    float rimStrength = (uShadingMode == 3) ? 0.35 : 0.12;
-
-    if (uLightPreset == 1) { // Warm Sun
-        tint = vec3(1.06, 0.96, 0.84);
-        ambient = 0.24;
-        keyStrength = 0.82;
-    } else if (uLightPreset == 2) { // Cool Rim
-        tint = vec3(0.88, 0.96, 1.08);
-        ambient = 0.18;
-        rimStrength = 0.48;
-    } else if (uLightPreset == 3) { // Soft Ambient
-        ambient = 0.52;
-        keyStrength = 0.46;
+    float rough = clamp(uRoughness, 0.05, 1.0);
+    float metal = clamp(uMetallic, 0.0, 1.0);
+    float specPower = mix(96.0, 6.0, rough * rough);
+    float specBoost = mix(0.85, 0.08, rough);
+    if (uShadingMode == 3) {
+        specPower = max(specPower, 48.0);
+        specBoost = max(specBoost, 0.55);
     }
 
-    float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0) * 0.32;
-    vec3 H = normalize(L1 + V);
-    float specPower = (uShadingMode == 3) ? 64.0 : 24.0;
-    float specStr = (uShadingMode == 3) ? 0.55 : 0.22;
-    float spec = pow(max(dot(N, H), 0.0), specPower) * specStr;
+    vec3 diffuseTint = uColor * (1.0 - metal * 0.72);
+    vec3 specTint = mix(vec3(1.0), uColor, metal);
+
+    float ambient = 0.24;
+    vec3 envTint = vec3(1.0);
+    float rimStrength = (uShadingMode == 3) ? 0.36 : 0.14;
+    if (uLightPreset == 1) {
+        envTint = vec3(1.06, 0.96, 0.84);
+        ambient = 0.22;
+    } else if (uLightPreset == 2) {
+        envTint = vec3(0.88, 0.96, 1.08);
+        ambient = 0.18;
+        rimStrength = 0.44;
+    } else if (uLightPreset == 3) {
+        ambient = 0.48;
+    }
+
+    vec3 accumDiff = vec3(0.0);
+    vec3 accumSpec = vec3(0.0);
+
+    if (uSceneLightCount > 0) {
+        for (int i = 0; i < 4; ++i) {
+            if (i >= uSceneLightCount) break;
+            vec3 L;
+            float atten = 1.0;
+            if (uSceneLightType[i] == 1) {
+                // Sun light (directional)
+                L = normalize(uSceneLightPos[i]);
+            } else {
+                vec3 toL = uSceneLightPos[i] - vWorldPos;
+                float dist = length(toL);
+                L = (dist > 1e-4) ? (toL / dist) : vec3(0.0, 0.0, 1.0);
+                atten = 1.0 / (1.0 + 0.045 * dist * dist);
+            }
+            float ndl = max(dot(N, L), 0.0);
+            vec3 H = normalize(L + V);
+            float sp = pow(max(dot(N, H), 0.0), specPower) * specBoost;
+            vec3 lCol = uSceneLightCol[i] * uSceneLightInt[i] * atten;
+            accumDiff += lCol * ndl * 0.78;
+            accumSpec += lCol * sp;
+        }
+        // Subtle fill bounce so shadows aren't pitch black
+        float fill = max(dot(N, normalize(vec3(-0.4, 0.6, 0.5))), 0.0) * 0.18;
+        accumDiff += vec3(fill);
+    } else {
+        vec3 L1 = normalize(uLightDir);
+        vec3 L2 = normalize(vec3(-4.0, 3.0, 2.5));
+        float keyStrength = (uLightPreset == 1) ? 0.82 : ((uLightPreset == 3) ? 0.48 : 0.72);
+        float d1 = max(dot(N, L1), 0.0) * keyStrength;
+        float d2 = max(dot(N, L2), 0.0) * 0.28;
+        vec3 H = normalize(L1 + V);
+        float sp = pow(max(dot(N, H), 0.0), specPower) * specBoost;
+        accumDiff = envTint * (d1 + d2);
+        accumSpec = envTint * sp;
+    }
+
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * rimStrength;
-    vec3 col = uColor * tint * (ambient + diff1 * keyStrength + diff2) + vec3(spec + rim);
-    FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    vec3 col = diffuseTint * (envTint * ambient + accumDiff)
+             + specTint * accumSpec
+             + vec3(rim)
+             + uColor * uEmission;
+    FragColor = vec4(clamp(col, 0.0, 1.0), uAlpha);
 }
 )";
 
+// Blender Z-Up XY Ground Grid (fades smoothly along XY radius)
 static const char* kGridVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aCol;
@@ -115,7 +185,7 @@ in vec3 vCol;
 in vec3 vWorldPos;
 out vec4 FragColor;
 void main() {
-    float dist = length(vWorldPos.xz);
+    float dist = length(vWorldPos.xy);
     float alpha = clamp(1.0 - smoothstep(4.5, 11.5, dist), 0.0, 1.0);
     if (alpha < 0.02) discard;
     FragColor = vec4(vCol, alpha);
@@ -137,6 +207,29 @@ uniform float uAlpha;
 out vec4 FragColor;
 void main() {
     FragColor = vec4(uColor, uAlpha);
+}
+)";
+
+// Fullscreen gradient studio backdrop shader (0 VBOs needed)
+static const char* kBackdropVert = R"(#version 300 es
+out float vT;
+void main() {
+    vec2 pos = (gl_VertexID == 0) ? vec2(-1.0, -1.0)
+             : (gl_VertexID == 1) ? vec2( 3.0, -1.0)
+                                  : vec2(-1.0,  3.0);
+    vT = clamp(pos.y * 0.5 + 0.5, 0.0, 1.0);
+    gl_Position = vec4(pos, 0.9999, 1.0);
+}
+)";
+
+static const char* kBackdropFrag = R"(#version 300 es
+precision mediump float;
+in float vT;
+uniform vec3 uTopCol;
+uniform vec3 uBotCol;
+out vec4 FragColor;
+void main() {
+    FragColor = vec4(mix(uBotCol, uTopCol, smoothstep(0.0, 1.0, vT)), 1.0);
 }
 )";
 
@@ -175,9 +268,13 @@ static void pushQuad3D(std::vector<float>& out, Vec3 a, Vec3 b, Vec3 c, Vec3 d) 
     pushTri(out, a, c, d);
 }
 
+static void pushLineSeg(std::vector<float>& out, Vec3 a, Vec3 b) {
+    out.insert(out.end(), {a.x, a.y, a.z, b.x, b.y, b.z});
+}
+
 static void buildCylinder(std::vector<float>& out, Vec3 p0, Vec3 p1, float r, int segs = 10) {
     Vec3 axis = (p1 - p0).normalized();
-    Vec3 ref = (std::abs(axis.y) < 0.9f) ? Vec3(0, 1, 0) : Vec3(1, 0, 0);
+    Vec3 ref = (std::abs(axis.z) < 0.9f) ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
     Vec3 u = cross(axis, ref).normalized();
     Vec3 v = cross(axis, u).normalized();
     for (int i = 0; i < segs; ++i) {
@@ -191,7 +288,7 @@ static void buildCylinder(std::vector<float>& out, Vec3 p0, Vec3 p1, float r, in
 
 static void buildCone(std::vector<float>& out, Vec3 baseCenter, Vec3 tip, float r, int segs = 12) {
     Vec3 axis = (tip - baseCenter).normalized();
-    Vec3 ref = (std::abs(axis.y) < 0.9f) ? Vec3(0, 1, 0) : Vec3(1, 0, 0);
+    Vec3 ref = (std::abs(axis.z) < 0.9f) ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
     Vec3 u = cross(axis, ref).normalized();
     Vec3 v = cross(axis, u).normalized();
     for (int i = 0; i < segs; ++i) {
@@ -334,7 +431,7 @@ void ForgeEngine::onSurfaceCreated() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     initShaders();
     initGrid();
-    LOGI("Forge3D Phase 1.8 OpenGL ES 3.0 initialized");
+    LOGI("Forge3D Phase 1.9 (Blender Z-Up) OpenGL ES 3.0 initialized");
 }
 
 void ForgeEngine::onSurfaceChanged(int width, int height) {
@@ -348,8 +445,10 @@ void ForgeEngine::initShaders() {
     meshProgram_ = linkProgram(kMeshVert, kMeshFrag);
     gridProgram_ = linkProgram(kGridVert, kGridFrag);
     gizmoProgram_ = linkProgram(kGizmoVert, kGizmoFrag);
+    backdropProgram_ = linkProgram(kBackdropVert, kBackdropFrag);
 }
 
+// True Blender Z-Up Ground Grid on XY plane (Z=0): X=Red, Y=Green, Z=Blue UP!
 void ForgeEngine::initGrid() {
     std::vector<float> verts;
     const int half = 24;
@@ -362,12 +461,13 @@ void ForgeEngine::initGrid() {
         float p = i * step;
         float lim = half * step;
         if (i == 0) {
-            pushLine({-lim, 0, 0}, {lim, 0, 0}, {0.82f, 0.25f, 0.27f});
-            pushLine({0, 0, -lim}, {0, 0, lim}, {0.28f, 0.68f, 0.36f});
+            // Red X axis & Green Y axis on XY ground plane (Z = 0)
+            pushLine({-lim, 0, 0}, {lim, 0, 0}, {0.86f, 0.26f, 0.28f});
+            pushLine({0, -lim, 0}, {0, lim, 0}, {0.26f, 0.74f, 0.36f});
         } else {
-            Vec3 c = (i % 2 == 0) ? Vec3(0.26f, 0.26f, 0.29f) : Vec3(0.19f, 0.19f, 0.21f);
-            pushLine({-lim, 0, p}, {lim, 0, p}, c);
-            pushLine({p, 0, -lim}, {p, 0, lim}, c);
+            Vec3 c = (i % 2 == 0) ? Vec3(0.28f, 0.28f, 0.32f) : Vec3(0.20f, 0.20f, 0.23f);
+            pushLine({-lim, p, 0}, {lim, p, 0}, c);
+            pushLine({p, -lim, 0}, {p, lim, 0}, c);
         }
     }
     gridVertexCount_ = static_cast<int>(verts.size() / 6);
@@ -390,6 +490,7 @@ const SceneObject* ForgeEngine::findObjectByIdConst(int id) const {
     return nullptr;
 }
 
+// Blender Z-Up Orbit Camera: yaw around +Z, pitch from XY plane toward +Z
 Vec3 ForgeEngine::getCameraPosition() const {
     if (activeCameraId_ != -1) {
         if (const auto* camObj = findObjectByIdConst(activeCameraId_)) {
@@ -398,9 +499,9 @@ Vec3 ForgeEngine::getCameraPosition() const {
     }
     float ry = deg2rad(yaw_);
     float rp = deg2rad(pitch_);
-    float cx = distance_ * std::cos(rp) * std::sin(ry);
-    float cy = distance_ * std::sin(rp);
-    float cz = distance_ * std::cos(rp) * std::cos(ry);
+    float cx = distance_ * std::cos(rp) * std::cos(ry);
+    float cy = distance_ * std::cos(rp) * std::sin(ry);
+    float cz = distance_ * std::sin(rp);
     return target_ + Vec3(cx, cy, cz);
 }
 
@@ -409,10 +510,11 @@ Mat4 ForgeEngine::getViewProj() const {
     Mat4 proj;
     if (activeCameraId_ != -1) {
         if (const auto* camObj = findObjectByIdConst(activeCameraId_)) {
-            proj = Mat4::perspective(48.0f, aspect, 0.05f, 150.0f);
+            proj = Mat4::perspective(std::clamp(camObj->cameraFov, 20.0f, 100.0f), aspect, 0.05f, 150.0f);
             Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, camObj->rotation, {1, 1, 1});
-            Vec3 forward = rotMat.transformPoint({0.0f, 0.0f, -1.0f}).normalized();
-            Vec3 up = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
+            // In Z-Up, Scene Camera looks along local +Y with local +Z up
+            Vec3 forward = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
+            Vec3 up = rotMat.transformPoint({0.0f, 0.0f, 1.0f}).normalized();
             Mat4 view = Mat4::lookAt(camObj->position, camObj->position + forward, up);
             return proj * view;
         }
@@ -424,22 +526,25 @@ Mat4 ForgeEngine::getViewProj() const {
     } else {
         proj = Mat4::perspective(45.0f, aspect, 0.05f, 150.0f);
     }
-    Mat4 view = Mat4::lookAt(getCameraPosition(), target_, {0.0f, 1.0f, 0.0f});
+    Vec3 eye = getCameraPosition();
+    Vec3 upVec = (std::abs(pitch_) > 87.5f)
+        ? Vec3(-std::cos(deg2rad(yaw_)), -std::sin(deg2rad(yaw_)), 0.0f)
+        : Vec3(0.0f, 0.0f, 1.0f);
+    Mat4 view = Mat4::lookAt(eye, target_, upVec);
     return proj * view;
 }
 
 Vec3 ForgeEngine::getEffectiveLightDir() const {
-    // If user placed a visible Light object in the scene, use its real 3D position!
     for (const auto& o : objects_) {
         if (o.visible && o.objectType == 2) {
             Vec3 d = o.position;
             if (d.length() > 0.05f) return d.normalized();
         }
     }
-    if (lightPreset_ == 1) return Vec3(5.0f, 4.2f, 2.5f).normalized();
-    if (lightPreset_ == 2) return Vec3(-3.5f, 4.5f, -3.0f).normalized();
-    if (lightPreset_ == 3) return Vec3(1.0f, 6.0f, 1.5f).normalized();
-    return Vec3(3.0f, 5.5f, 4.0f).normalized();
+    if (lightPreset_ == 1) return Vec3(5.0f, -2.5f, 4.2f).normalized();
+    if (lightPreset_ == 2) return Vec3(-3.5f, 3.0f, 4.5f).normalized();
+    if (lightPreset_ == 3) return Vec3(1.0f, -1.5f, 6.0f).normalized();
+    return Vec3(3.2f, -3.8f, 5.5f).normalized();
 }
 
 float ForgeEngine::gizmoScaleForOrigin(const Vec3& origin) const {
@@ -455,8 +560,8 @@ Vec3 ForgeEngine::projectToScreen(const Vec3& worldPt, const Mat4& vp) const {
 void ForgeEngine::computeCameraSigns(const Vec3& origin, float& sx, float& sy, float& sz, Vec3& camDir) const {
     camDir = (getCameraPosition() - origin).normalized();
     sx = (camDir.x >= 0.0f) ? 1.0f : -1.0f;
-    sy = (camDir.y >= -0.25f) ? 1.0f : -1.0f;
-    sz = (camDir.z >= 0.0f) ? 1.0f : -1.0f;
+    sy = (camDir.y >= 0.0f) ? 1.0f : -1.0f;
+    sz = (camDir.z >= -0.25f) ? 1.0f : -1.0f; // Z is Vertical UP!
 }
 
 SceneObject* ForgeEngine::findSelected() {
@@ -466,27 +571,67 @@ SceneObject* ForgeEngine::findSelected() {
     return nullptr;
 }
 
+void ForgeEngine::drawBackdrop() {
+    if (!backdropProgram_) return;
+    Vec3 topCol{0.118f, 0.118f, 0.125f};
+    Vec3 botCol{0.095f, 0.096f, 0.104f};
+    if (backdropPreset_ == 1) { // Twilight Sky
+        topCol = {0.09f, 0.11f, 0.22f};
+        botCol = {0.24f, 0.17f, 0.26f};
+    } else if (backdropPreset_ == 2) { // Daylight Sky
+        topCol = {0.32f, 0.54f, 0.80f};
+        botCol = {0.72f, 0.82f, 0.90f};
+    } else if (backdropPreset_ == 3) { // Blueprint Studio
+        topCol = {0.06f, 0.12f, 0.22f};
+        botCol = {0.09f, 0.18f, 0.30f};
+    }
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glUseProgram(backdropProgram_);
+    glUniform3f(glGetUniformLocation(backdropProgram_, "uTopCol"), topCol.x, topCol.y, topCol.z);
+    glUniform3f(glGetUniformLocation(backdropProgram_, "uBotCol"), botCol.x, botCol.y, botCol.z);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+}
+
 void ForgeEngine::onDrawFrame() {
     std::lock_guard<std::mutex> lock(mutex_);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (!meshProgram_ || !gridProgram_ || !gizmoProgram_) return;
 
+    drawBackdrop();
+
     Vec3 camPos = getCameraPosition();
     Mat4 vp = getViewProj();
     Vec3 lightDir = getEffectiveLightDir();
 
-    drawGridAndAxes(vp);
-
-    for (const auto& obj : objects_) {
-        if (!obj.visible) continue;
-        // Don't draw the active Camera mesh while looking through it!
-        if (activeCameraId_ != -1 && obj.id == activeCameraId_) continue;
-        drawObject(obj, vp, camPos, lightDir, obj.id == selectedId_);
+    if (!cleanRenderMode_) {
+        drawGridAndAxes(vp);
     }
 
-    if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
-        if (activeCameraId_ == -1 || sel->id != activeCameraId_) {
-            drawGizmo(sel->position, vp);
+    // Pass A: Draw all visible Mesh objects first
+    for (const auto& obj : objects_) {
+        if (!obj.visible || obj.objectType != 0) continue;
+        drawObject(obj, vp, camPos, lightDir, !cleanRenderMode_ && obj.id == selectedId_);
+    }
+
+    // Pass B: Draw Blender-exact Wireframe Cameras & Wireframe Lights + Light Beams (skipped in cleanRenderMode!)
+    if (!cleanRenderMode_) {
+        for (const auto& obj : objects_) {
+            if (!obj.visible) continue;
+            if (activeCameraId_ != -1 && obj.id == activeCameraId_) continue;
+            if (obj.objectType == 1) {
+                drawCameraWireframe(obj, vp, obj.id == selectedId_);
+            } else if (obj.objectType == 2) {
+                drawLightWireframe(obj, vp, camPos, obj.id == selectedId_);
+            }
+        }
+
+        if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
+            if (activeCameraId_ == -1 || sel->id != activeCameraId_) {
+                drawGizmo(sel->position, vp);
+            }
         }
     }
 }
@@ -498,6 +643,144 @@ void ForgeEngine::drawGridAndAxes(const Mat4& vp) {
     glLineWidth(1.5f);
     glDrawArrays(GL_LINES, 0, gridVertexCount_);
     glBindVertexArray(0);
+}
+
+// Exact Blender Wireframe 3D Camera (Pyramid Frustum + Solid Upward Triangle Marker)
+void ForgeEngine::drawCameraWireframe(const SceneObject& obj, const Mat4& vp, bool isSelected) {
+    Mat4 model = obj.getModelMatrix();
+    float fovRad = deg2rad(std::clamp(obj.cameraFov, 20.0f, 100.0f));
+    float dist = 0.72f;
+    float halfH = std::tan(fovRad * 0.5f) * dist * 0.72f;
+    float halfW = halfH * 1.48f;
+
+    Vec3 o = model.transformPoint({0, 0, 0});
+    Vec3 fl = model.transformPoint({-halfW, dist, -halfH});
+    Vec3 fr = model.transformPoint({ halfW, dist, -halfH});
+    Vec3 tr = model.transformPoint({ halfW, dist,  halfH});
+    Vec3 tl = model.transformPoint({-halfW, dist,  halfH});
+
+    std::vector<float> lines;
+    // 4 pyramid edges from origin to frustum corners
+    pushLineSeg(lines, o, fl);
+    pushLineSeg(lines, o, fr);
+    pushLineSeg(lines, o, tr);
+    pushLineSeg(lines, o, tl);
+    // Front rectangular frame
+    pushLineSeg(lines, fl, fr);
+    pushLineSeg(lines, fr, tr);
+    pushLineSeg(lines, tr, tl);
+    pushLineSeg(lines, tl, fl);
+
+    Vec3 wireCol = isSelected ? Vec3(0.98f, 0.54f, 0.08f) : Vec3(0.76f, 0.79f, 0.85f);
+    glLineWidth(isSelected ? 2.4f : 1.6f);
+    drawGizmoMesh(lines, wireCol, 0.95f, vp, GL_LINES);
+
+    // Solid Upward Triangle Marker above the camera lens (+Z)
+    float gap = 0.06f;
+    Vec3 a = model.transformPoint({-halfW * 0.45f, dist, halfH + gap});
+    Vec3 b = model.transformPoint({ halfW * 0.45f, dist, halfH + gap});
+    Vec3 c = model.transformPoint({ 0.0f,          dist, halfH + gap + halfH * 0.78f});
+    std::vector<float> tri;
+    pushTri(tri, a, b, c);
+    drawGizmoMesh(tri, wireCol, 0.92f, vp, GL_TRIANGLES);
+}
+
+// Exact Blender Wireframe 3D Light (Glowing Dot + Concentric Rings + Ground Drop-Line + Directional Light Beam Cone)
+void ForgeEngine::drawLightWireframe(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected) {
+    Vec3 pos = obj.position;
+    Vec3 camDir = (camPos - pos).normalized();
+    Vec3 worldUp = (std::abs(camDir.z) < 0.96f) ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
+    Vec3 camRight = cross(worldUp, camDir).normalized();
+    Vec3 camUp = cross(camDir, camRight).normalized();
+
+    Vec3 ringCol = isSelected ? Vec3(0.98f, 0.54f, 0.08f) : Vec3(0.92f, 0.84f, 0.46f);
+    Vec3 glowCol = obj.color;
+
+    // 1. Center Glowing Dot (camera-facing disc)
+    std::vector<float> dotTris;
+    const int discSegs = 16;
+    float dotR = 0.075f;
+    for (int i = 0; i < discSegs; ++i) {
+        float a0 = 2.0f * PI * i / discSegs;
+        float a1 = 2.0f * PI * (i + 1) / discSegs;
+        Vec3 p0 = pos + (camRight * std::cos(a0) + camUp * std::sin(a0)) * dotR;
+        Vec3 p1 = pos + (camRight * std::cos(a1) + camUp * std::sin(a1)) * dotR;
+        pushTri(dotTris, pos, p0, p1);
+    }
+    drawGizmoMesh(dotTris, glowCol, 0.98f, vp, GL_TRIANGLES);
+
+    // 2. Two Concentric Wireframe Rings (Inner solid + Outer dashed Blender style)
+    std::vector<float> innerRing, outerRing;
+    const int ringSegs = 32;
+    float rIn = 0.17f, rOut = 0.28f;
+    for (int i = 0; i < ringSegs; ++i) {
+        float a0 = 2.0f * PI * i / ringSegs;
+        float a1 = 2.0f * PI * (i + 1) / ringSegs;
+        Vec3 p0 = pos + (camRight * std::cos(a0) + camUp * std::sin(a0)) * rIn;
+        Vec3 p1 = pos + (camRight * std::cos(a1) + camUp * std::sin(a1)) * rIn;
+        pushLineSeg(innerRing, p0, p1);
+        if (i % 2 == 0) {
+            Vec3 q0 = pos + (camRight * std::cos(a0) + camUp * std::sin(a0)) * rOut;
+            Vec3 q1 = pos + (camRight * std::cos(a1) + camUp * std::sin(a1)) * rOut;
+            pushLineSeg(outerRing, q0, q1);
+        }
+    }
+    glLineWidth(isSelected ? 2.2f : 1.5f);
+    drawGizmoMesh(innerRing, ringCol, 0.95f, vp, GL_LINES);
+    glLineWidth(1.4f);
+    drawGizmoMesh(outerRing, ringCol, 0.65f, vp, GL_LINES);
+
+    // 3. Vertical Ground Drop-Line to XY Plane (Z = 0) + Ground Target Cross
+    std::vector<float> dropLines;
+    Vec3 gnd{pos.x, pos.y, 0.0f};
+    pushLineSeg(dropLines, pos, gnd);
+    pushLineSeg(dropLines, gnd - Vec3(0.10f, 0, 0), gnd + Vec3(0.10f, 0, 0));
+    pushLineSeg(dropLines, gnd - Vec3(0, 0.10f, 0), gnd + Vec3(0, 0.10f, 0));
+    glLineWidth(1.2f);
+    drawGizmoMesh(dropLines, ringCol, 0.45f, vp, GL_LINES);
+
+    // 4. Directional Light Beam / Translucent Cone (aimed by obj.rotation along local -Z!)
+    Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, obj.rotation, {1, 1, 1});
+    Vec3 aimDir = rotMat.transformPoint({0.0f, 0.0f, -1.0f}).normalized();
+    Vec3 ref = (std::abs(aimDir.z) < 0.9f) ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
+    Vec3 bu = cross(aimDir, ref).normalized();
+    Vec3 bv = cross(aimDir, bu).normalized();
+
+    float beamAlpha = std::clamp(0.08f + obj.lightIntensity * 0.06f, 0.04f, 0.24f);
+    if (obj.lightType == 1) {
+        // Sun Light: parallel directional rays
+        std::vector<float> sunRays;
+        float len = 2.4f;
+        pushLineSeg(sunRays, pos, pos + aimDir * len);
+        for (int k = 0; k < 4; ++k) {
+            float a = k * PI * 0.5f;
+            Vec3 off = (bu * std::cos(a) + bv * std::sin(a)) * 0.22f;
+            pushLineSeg(sunRays, pos + off, pos + off + aimDir * (len * 0.72f));
+        }
+        glLineWidth(1.6f);
+        drawGizmoMesh(sunRays, glowCol, 0.65f, vp, GL_LINES);
+    } else {
+        // Spot (2) or Point (0): translucent volumetric light cone + wireframe beam edges
+        float beamLen = (obj.lightType == 2) ? 3.2f : 1.8f;
+        float coneR = (obj.lightType == 2) ? 1.15f : 0.78f;
+        Vec3 baseCenter = pos + aimDir * beamLen;
+        std::vector<float> coneTris, coneWire;
+        const int segs = 20;
+        for (int i = 0; i < segs; ++i) {
+            float a0 = 2.0f * PI * i / segs;
+            float a1 = 2.0f * PI * (i + 1) / segs;
+            Vec3 p0 = baseCenter + (bu * std::cos(a0) + bv * std::sin(a0)) * coneR;
+            Vec3 p1 = baseCenter + (bu * std::cos(a1) + bv * std::sin(a1)) * coneR;
+            pushTri(coneTris, pos, p0, p1);
+            pushLineSeg(coneWire, p0, p1);
+            if (i % 5 == 0) pushLineSeg(coneWire, pos, p0);
+        }
+        glDepthMask(GL_FALSE);
+        drawGizmoMesh(coneTris, glowCol, beamAlpha, vp, GL_TRIANGLES);
+        glLineWidth(1.2f);
+        drawGizmoMesh(coneWire, glowCol, 0.32f, vp, GL_LINES);
+        glDepthMask(GL_TRUE);
+    }
 }
 
 void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected) {
@@ -513,17 +796,51 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
 
     Mat4 model = obj.getModelMatrix();
     Mat4 mvp = vp * model;
+    Mat3 normalMat = obj.getNormalMatrix();
+    float aspect = float(width_) / float(height_);
+
+    // Collect up to 4 visible 3D Lights in the scene
+    int lightCount = 0;
+    float lPos[12] = {0}, lCol[12] = {0}, lInt[4] = {0};
+    int lType[4] = {0};
+    for (const auto& lo : objects_) {
+        if (lo.visible && lo.objectType == 2 && lightCount < 4) {
+            lPos[lightCount * 3 + 0] = lo.position.x;
+            lPos[lightCount * 3 + 1] = lo.position.y;
+            lPos[lightCount * 3 + 2] = lo.position.z;
+            lCol[lightCount * 3 + 0] = lo.color.x;
+            lCol[lightCount * 3 + 1] = lo.color.y;
+            lCol[lightCount * 3 + 2] = lo.color.z;
+            lInt[lightCount] = lo.lightIntensity;
+            lType[lightCount] = lo.lightType;
+            lightCount++;
+        }
+    }
 
     glUseProgram(meshProgram_);
     glUniformMatrix4fv(glGetUniformLocation(meshProgram_, "uModel"), 1, GL_FALSE, model.m);
     glUniformMatrix4fv(glGetUniformLocation(meshProgram_, "uMVP"), 1, GL_FALSE, mvp.m);
+    glUniformMatrix4fv(glGetUniformLocation(meshProgram_, "uVP"), 1, GL_FALSE, vp.m);
+    glUniformMatrix3fv(glGetUniformLocation(meshProgram_, "uNormalMat"), 1, GL_FALSE, normalMat.m);
+    glUniform1f(glGetUniformLocation(meshProgram_, "uAspect"), aspect);
     glUniform3f(glGetUniformLocation(meshProgram_, "uColor"), obj.color.x, obj.color.y, obj.color.z);
     glUniform3f(glGetUniformLocation(meshProgram_, "uCamPos"), camPos.x, camPos.y, camPos.z);
     glUniform3f(glGetUniformLocation(meshProgram_, "uLightDir"), lightDir.x, lightDir.y, lightDir.z);
     glUniform1i(glGetUniformLocation(meshProgram_, "uShadingMode"), shadingMode_);
     glUniform1i(glGetUniformLocation(meshProgram_, "uLightPreset"), lightPreset_);
+    glUniform1f(glGetUniformLocation(meshProgram_, "uRoughness"), obj.roughness);
+    glUniform1f(glGetUniformLocation(meshProgram_, "uMetallic"), obj.metallic);
+    glUniform1f(glGetUniformLocation(meshProgram_, "uEmission"), obj.emission);
+    glUniform1f(glGetUniformLocation(meshProgram_, "uAlpha"), obj.alpha);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uSceneLightCount"), lightCount);
+    if (lightCount > 0) {
+        glUniform3fv(glGetUniformLocation(meshProgram_, "uSceneLightPos"), 4, lPos);
+        glUniform3fv(glGetUniformLocation(meshProgram_, "uSceneLightCol"), 4, lCol);
+        glUniform1fv(glGetUniformLocation(meshProgram_, "uSceneLightInt"), 4, lInt);
+        glUniform1iv(glGetUniformLocation(meshProgram_, "uSceneLightType"), 4, lType);
+    }
 
-    // Pass 1: Single Razor-Sharp Solid Blender-Orange Outline (NO translucent outer brown shadow!)
+    // Pass 1: Clip-Space Screen-Uniform Blender-Orange Silhouette Outline (NEVER explodes at 100x scale!)
     if (isSelected && shadingMode_ != 0) {
         std::vector<Vertex> smoothVerts = buildSmoothNormalVertices(obj.vertices);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -536,7 +853,7 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glEnable(GL_CULL_FACE);
         glCullFace(GL_FRONT);
         glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 1);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.020f);
+        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0072f);
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
         glDisable(GL_CULL_FACE);
     }
@@ -565,13 +882,26 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         }
     } else {
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
+
+        // Optional Blender Wireframe Overlay on top of Solid/Shaded/MatCap
+        if (wireframeOverlay_ && !cleanRenderMode_) {
+            std::vector<uint32_t> wireIdx = buildSharpWireframeIndices(obj);
+            if (!wireIdx.empty()) {
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, wireIdx.size() * sizeof(uint32_t), wireIdx.data(), GL_STREAM_DRAW);
+                glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 3);
+                glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0012f);
+                glLineWidth(1.25f);
+                glDrawElements(GL_LINES, static_cast<GLsizei>(wireIdx.size()), GL_UNSIGNED_INT, 0);
+            }
+        }
     }
 
-    // Pass 3: Orange Vertex Dots in Edit -> Vertex mode (for Mesh objects)
+    // Pass 3: Orange Vertex Dots in Edit -> Vertex mode
     if (isSelected && obj.objectType == 0 && appMode_ == 1 && editSubMode_ == 0) {
         glDisable(GL_DEPTH_TEST);
         glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 2);
-        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.005f);
+        glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0f);
         glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(obj.vertices.size()));
         glEnable(GL_DEPTH_TEST);
     }
@@ -611,9 +941,8 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 camDir;
     computeCameraSigns(o, sx, sy, sz, camDir);
 
-    // Camera-Facing Billboard Center Orientation Ring
     if (activeAxis_ == -1) {
-        Vec3 worldUp = (std::abs(camDir.y) < 0.96f) ? Vec3(0.0f, 1.0f, 0.0f) : Vec3(1.0f, 0.0f, 0.0f);
+        Vec3 worldUp = (std::abs(camDir.z) < 0.96f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(1.0f, 0.0f, 0.0f);
         Vec3 camRight = cross(worldUp, camDir).normalized();
         Vec3 camUp = cross(camDir, camRight).normalized();
         std::vector<float> ringVerts;
@@ -776,18 +1105,17 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (activeAxis_ == -1) {
         if (activeCameraId_ != -1) {
-            // Look-around directly adjusts active scene camera's rotation!
             for (auto& o : objects_) {
                 if (o.id == activeCameraId_) {
-                    o.rotation.y -= dx * 0.25f;
-                    o.rotation.x = std::clamp(o.rotation.x - dy * 0.22f, -85.0f, 85.0f);
+                    o.rotation.z = wrapAngle360(o.rotation.z - dx * 0.25f);
+                    o.rotation.x = wrapAngle360(o.rotation.x - dy * 0.22f);
                     break;
                 }
             }
             return;
         }
         yaw_ -= dx * 0.35f;
-        pitch_ = std::clamp(pitch_ + dy * 0.30f, -85.0f, 85.0f);
+        pitch_ = std::clamp(pitch_ + dy * 0.30f, -88.0f, 88.0f);
         return;
     }
 
@@ -816,16 +1144,16 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
         dragAccum_ += (dx - dy) * 0.55f;
         float applied = snapEnabled_ ? (std::round(dragAccum_ / 15.0f) * 15.0f) : dragAccum_;
         sel->rotation = dragStartRot_;
-        if (activeAxis_ == 0) sel->rotation.x += applied;
-        else if (activeAxis_ == 1) sel->rotation.y += applied;
-        else sel->rotation.z += applied;
+        if (activeAxis_ == 0) sel->rotation.x = wrapAngle360(dragStartRot_.x + applied);
+        else if (activeAxis_ == 1) sel->rotation.y = wrapAngle360(dragStartRot_.y + applied);
+        else sel->rotation.z = wrapAngle360(dragStartRot_.z + applied);
     } else if (activeTool_ == 3) {
         dragAccum_ += (proj * dragAxisSign_) * 0.0055f;
         float applied = snapEnabled_ ? (std::round(dragAccum_ / 0.25f) * 0.25f) : dragAccum_;
         sel->scale = dragStartScl_;
-        if (activeAxis_ == 0) sel->scale.x = std::clamp(dragStartScl_.x + applied, 0.05f, 25.0f);
-        else if (activeAxis_ == 1) sel->scale.y = std::clamp(dragStartScl_.y + applied, 0.05f, 25.0f);
-        else sel->scale.z = std::clamp(dragStartScl_.z + applied, 0.05f, 25.0f);
+        if (activeAxis_ == 0) sel->scale.x = std::clamp(dragStartScl_.x + applied, 0.05f, 100.0f);
+        else if (activeAxis_ == 1) sel->scale.y = std::clamp(dragStartScl_.y + applied, 0.05f, 100.0f);
+        else sel->scale.z = std::clamp(dragStartScl_.z + applied, 0.05f, 100.0f);
     }
 }
 
@@ -841,15 +1169,15 @@ void ForgeEngine::orbit(float dx, float dy) {
     if (activeCameraId_ != -1) {
         for (auto& o : objects_) {
             if (o.id == activeCameraId_) {
-                o.rotation.y -= dx * 0.25f;
-                o.rotation.x = std::clamp(o.rotation.x - dy * 0.22f, -85.0f, 85.0f);
+                o.rotation.z = wrapAngle360(o.rotation.z - dx * 0.25f);
+                o.rotation.x = wrapAngle360(o.rotation.x - dy * 0.22f);
                 break;
             }
         }
         return;
     }
     yaw_ -= dx * 0.35f;
-    pitch_ = std::clamp(pitch_ + dy * 0.30f, -85.0f, 85.0f);
+    pitch_ = std::clamp(pitch_ + dy * 0.30f, -88.0f, 88.0f);
 }
 
 void ForgeEngine::pan(float dx, float dy) {
@@ -859,16 +1187,17 @@ void ForgeEngine::pan(float dx, float dy) {
             if (o.id == activeCameraId_) {
                 Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, o.rotation, {1, 1, 1});
                 Vec3 right = rotMat.transformPoint({1.0f, 0.0f, 0.0f}).normalized();
-                Vec3 up = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
+                Vec3 up = rotMat.transformPoint({0.0f, 0.0f, 1.0f}).normalized();
                 o.position = o.position - right * (dx * 0.008f) + up * (dy * 0.008f);
                 break;
             }
         }
         return;
     }
-    float ry = deg2rad(yaw_);
-    Vec3 right{std::cos(ry), 0.0f, -std::sin(ry)};
-    Vec3 up{0.0f, 1.0f, 0.0f};
+    Vec3 eye = getCameraPosition();
+    Vec3 forward = (target_ - eye).normalized();
+    Vec3 right = cross(forward, Vec3(0.0f, 0.0f, 1.0f)).normalized();
+    Vec3 up = cross(right, forward).normalized();
     float speed = distance_ * 0.0018f;
     target_ = target_ - right * (dx * speed) + up * (dy * speed);
 }
@@ -880,43 +1209,47 @@ void ForgeEngine::zoom(float scaleFactor) {
             for (auto& o : objects_) {
                 if (o.id == activeCameraId_) {
                     Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, o.rotation, {1, 1, 1});
-                    Vec3 forward = rotMat.transformPoint({0.0f, 0.0f, -1.0f}).normalized();
+                    Vec3 forward = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
                     o.position = o.position + forward * ((scaleFactor - 1.0f) * 2.5f);
                     break;
                 }
             }
             return;
         }
-        distance_ = std::clamp(distance_ / scaleFactor, 1.2f, 45.0f);
+        distance_ = std::clamp(distance_ / scaleFactor, 1.2f, 55.0f);
     }
 }
 
 void ForgeEngine::resetCamera() {
     std::lock_guard<std::mutex> lock(mutex_);
     activeCameraId_ = -1;
-    yaw_ = 42.0f; pitch_ = 28.0f; distance_ = 5.0f;
+    yaw_ = -52.0f; pitch_ = 28.0f; distance_ = 5.0f;
     if (auto* sel = findSelected()) target_ = sel->position;
-    else target_ = {0.0f, 0.5f, 0.0f};
+    else target_ = {0.0f, 0.0f, 0.5f};
 }
 
+void ForgeEngine::focusSelected() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    activeCameraId_ = -1;
+    if (auto* sel = findSelected()) {
+        target_ = sel->position;
+        float maxS = std::max({sel->scale.x, sel->scale.y, sel->scale.z, 1.0f});
+        distance_ = std::clamp(3.6f * std::sqrt(maxS), 2.5f, 30.0f);
+    }
+}
+
+// Blender Z-Up Presets: 0=Reset, 1=Top(Z), 2=Right(X), 3=Front(Y)
 void ForgeEngine::setCameraPreset(int preset) {
     if (preset == 0) { resetCamera(); return; }
     std::lock_guard<std::mutex> lock(mutex_);
     activeCameraId_ = -1;
-    if (preset == 1) { yaw_ = 0.0f; pitch_ = 0.0f; }
-    else if (preset == 2) { yaw_ = 90.0f; pitch_ = 0.0f; }
-    else if (preset == 3) { yaw_ = 0.0f; pitch_ = 85.0f; }
+    if (preset == 1) { yaw_ = -90.0f; pitch_ = 88.0f; }  // Top (+Z down)
+    else if (preset == 2) { yaw_ = 0.0f; pitch_ = 0.0f; } // Right (+X)
+    else if (preset == 3) { yaw_ = -90.0f; pitch_ = 0.0f; } // Front (-Y)
 }
 
-void ForgeEngine::setOrtho(bool ortho) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    isOrtho_ = ortho;
-}
-
-void ForgeEngine::setSnapEnabled(bool enabled) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    snapEnabled_ = enabled;
-}
+void ForgeEngine::setOrtho(bool ortho) { std::lock_guard<std::mutex> l(mutex_); isOrtho_ = ortho; }
+void ForgeEngine::setSnapEnabled(bool enabled) { std::lock_guard<std::mutex> l(mutex_); snapEnabled_ = enabled; }
 
 void ForgeEngine::setActiveCameraView(int cameraId) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -992,21 +1325,17 @@ void ForgeEngine::resetScene(int starterPrimitiveType) {
     selectedId_ = -1;
     activeCameraId_ = -1;
     activeAxis_ = -1;
-    yaw_ = 42.0f;
+    yaw_ = -52.0f;
     pitch_ = 28.0f;
     distance_ = 5.0f;
-    target_ = {0.0f, 0.5f, 0.0f};
+    target_ = {0.0f, 0.0f, 0.5f};
 
     if (starterPrimitiveType >= 0 && starterPrimitiveType < 22) {
         int id = nextId_++;
         std::string nm = kPrimitiveNames[starterPrimitiveType];
-        if (starterPrimitiveType == 20) nm = std::to_string(nextCameraNum_++);
+        if (starterPrimitiveType == 20) nm = "Cam " + std::to_string(nextCameraNum_++);
         else if (starterPrimitiveType == 21) nm = "Light " + std::to_string(nextLightNum_++);
-        SceneObject obj = createPrimitive(
-            static_cast<PrimitiveType>(starterPrimitiveType),
-            id,
-            nm
-        );
+        SceneObject obj = createPrimitive(static_cast<PrimitiveType>(starterPrimitiveType), id, nm);
         objects_.push_back(obj);
         selectedId_ = id;
         target_ = obj.position;
@@ -1019,20 +1348,17 @@ int ForgeEngine::addPrimitive(int primitiveType) {
     int idx = std::clamp(primitiveType, 0, 21);
     int id = nextId_++;
     std::string nm;
-    if (idx == 20) {
-        // Numbered camera default ("1", "2", "3"...) as requested, manually renameable anytime!
-        nm = "Cam " + std::to_string(nextCameraNum_++);
-    } else if (idx == 21) {
-        nm = "Light " + std::to_string(nextLightNum_++);
-    } else {
-        nm = std::string(kPrimitiveNames[idx]) + "." + std::to_string(id);
-    }
+    if (idx == 20) nm = "Cam " + std::to_string(nextCameraNum_++);
+    else if (idx == 21) nm = "Light " + std::to_string(nextLightNum_++);
+    else nm = std::string(kPrimitiveNames[idx]) + "." + std::to_string(id);
+
     SceneObject obj = createPrimitive(static_cast<PrimitiveType>(idx), id, nm);
     if (idx < 20 && !objects_.empty()) {
-        obj.position.x = ((id - 1) % 3) * 0.85f - 0.85f;
+        obj.position.x = ((id - 1) % 3) * 0.9f - 0.9f;
     } else if (idx == 20) {
-        // Offset multiple cameras slightly so they don't stack directly on top of each other
         obj.position.x = (nextCameraNum_ - 2) * 1.4f;
+    } else if (idx == 21) {
+        obj.position.x = 2.2f - (nextLightNum_ - 2) * 2.2f;
     }
     objects_.push_back(obj);
     selectedId_ = id;
@@ -1086,10 +1412,10 @@ bool ForgeEngine::loadF3D(const std::string& jsonText) {
     activeAxis_ = -1;
     activeCameraId_ = -1;
     selectedId_ = objects_.empty() ? -1 : objects_.front().id;
-    yaw_ = 42.0f;
+    yaw_ = -52.0f;
     pitch_ = 28.0f;
     distance_ = 5.0f;
-    target_ = objects_.empty() ? Vec3{0.0f, 0.5f, 0.0f} : objects_.front().position;
+    target_ = objects_.empty() ? Vec3{0.0f, 0.0f, 0.5f} : objects_.front().position;
     return true;
 }
 
@@ -1097,10 +1423,7 @@ void ForgeEngine::renameObject(int id, const std::string& newName) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (newName.empty()) return;
     for (auto& o : objects_) {
-        if (o.id == id) {
-            o.name = newName;
-            break;
-        }
+        if (o.id == id) { o.name = newName; break; }
     }
 }
 
@@ -1140,7 +1463,7 @@ void ForgeEngine::resetSelectedOrigin() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto* sel = findSelected()) {
         pushUndoSnapshot();
-        sel->position = {0.0f, 0.5f, 0.0f};
+        sel->position = {0.0f, 0.0f, 0.5f};
         sel->rotation = {0.0f, 0.0f, 0.0f};
     }
 }
@@ -1150,8 +1473,8 @@ void ForgeEngine::setTransform(float px, float py, float pz, float rx, float ry,
     if (auto* sel = findSelected()) {
         pushUndoSnapshot();
         sel->position = {px, py, pz};
-        sel->rotation = {rx, ry, rz};
-        sel->scale = {std::max(0.05f, sx), std::max(0.05f, sy), std::max(0.05f, sz)};
+        sel->rotation = {wrapAngle360(rx), wrapAngle360(ry), wrapAngle360(rz)};
+        sel->scale = {std::clamp(sx, 0.05f, 100.0f), std::clamp(sy, 0.05f, 100.0f), std::clamp(sz, 0.05f, 100.0f)};
     }
 }
 
@@ -1160,6 +1483,38 @@ void ForgeEngine::setSelectedColor(float r, float g, float b) {
     if (auto* sel = findSelected()) {
         pushUndoSnapshot();
         sel->color = {r, g, b};
+    }
+}
+
+void ForgeEngine::setSelectedMaterial(float roughness, float metallic, float emission, float alpha) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected()) {
+        sel->roughness = std::clamp(roughness, 0.05f, 1.0f);
+        sel->metallic = std::clamp(metallic, 0.0f, 1.0f);
+        sel->emission = std::clamp(emission, 0.0f, 2.0f);
+        sel->alpha = std::clamp(alpha, 0.1f, 1.0f);
+    }
+}
+
+void ForgeEngine::setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& o : objects_) {
+        if (o.id == id && o.objectType == 2) {
+            o.lightType = std::clamp(lightType, 0, 2);
+            o.lightIntensity = std::clamp(intensity, 0.0f, 4.0f);
+            o.color = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+            break;
+        }
+    }
+}
+
+void ForgeEngine::setCameraFov(int id, float fov) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& o : objects_) {
+        if (o.id == id && o.objectType == 1) {
+            o.cameraFov = std::clamp(fov, 20.0f, 100.0f);
+            break;
+        }
     }
 }
 
@@ -1183,6 +1538,9 @@ void ForgeEngine::setEditSubMode(int subMode) { std::lock_guard<std::mutex> l(mu
 void ForgeEngine::setActiveTool(int tool) { std::lock_guard<std::mutex> l(mutex_); activeTool_ = tool; activeAxis_ = -1; }
 void ForgeEngine::setShadingMode(int mode) { std::lock_guard<std::mutex> l(mutex_); shadingMode_ = mode; }
 void ForgeEngine::setLightPreset(int preset) { std::lock_guard<std::mutex> l(mutex_); lightPreset_ = std::clamp(preset, 0, 3); }
+void ForgeEngine::setWireframeOverlay(bool on) { std::lock_guard<std::mutex> l(mutex_); wireframeOverlay_ = on; }
+void ForgeEngine::setBackdropPreset(int preset) { std::lock_guard<std::mutex> l(mutex_); backdropPreset_ = std::clamp(preset, 0, 3); }
+void ForgeEngine::setCleanRenderMode(bool clean) { std::lock_guard<std::mutex> l(mutex_); cleanRenderMode_ = clean; }
 
 std::string ForgeEngine::getSceneStateJson() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1194,6 +1552,8 @@ std::string ForgeEngine::getSceneStateJson() {
        << ",\"activeAxis\":" << activeAxis_
        << ",\"activeCameraId\":" << activeCameraId_
        << ",\"lightPreset\":" << lightPreset_
+       << ",\"backdropPreset\":" << backdropPreset_
+       << ",\"wireframeOverlay\":" << (wireframeOverlay_ ? "true" : "false")
        << ",\"totalTris\":" << totalTris
        << ",\"isOrtho\":" << (isOrtho_ ? "true" : "false")
        << ",\"snapEnabled\":" << (snapEnabled_ ? "true" : "false")
@@ -1210,6 +1570,13 @@ std::string ForgeEngine::getSceneStateJson() {
            << ",\"rx\":" << o.rotation.x << ",\"ry\":" << o.rotation.y << ",\"rz\":" << o.rotation.z
            << ",\"sx\":" << o.scale.x << ",\"sy\":" << o.scale.y << ",\"sz\":" << o.scale.z
            << ",\"cr\":" << o.color.x << ",\"cg\":" << o.color.y << ",\"cb\":" << o.color.z
+           << ",\"rough\":" << o.roughness
+           << ",\"metal\":" << o.metallic
+           << ",\"emit\":" << o.emission
+           << ",\"alpha\":" << o.alpha
+           << ",\"ltype\":" << o.lightType
+           << ",\"lint\":" << o.lightIntensity
+           << ",\"fov\":" << o.cameraFov
            << ",\"tris\":" << o.triangleCount() << "}"
            << (i + 1 < objects_.size() ? "," : "");
     }

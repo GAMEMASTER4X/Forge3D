@@ -1,5 +1,6 @@
 package com.gamemaster4x.forge3d.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +36,7 @@ import com.gamemaster4x.forge3d.data.ForgeProject
 import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -122,7 +126,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.7",
+                            "Mobile 3D Studio · Phase 1.9",
                             color = ForgeColors.TextSecondary,
                             fontSize = 10.sp
                         )
@@ -205,7 +209,7 @@ fun HomeScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                ForgeIcon(ForgeIconType.OBJECT_PROPS, ForgeColors.BlenderOrange, 42.dp)
+                                AssetPreview3D(typeId = 0, size = 60.dp)
                                 Text(
                                     "No 3D Projects Yet",
                                     color = ForgeColors.TextPrimary,
@@ -235,7 +239,7 @@ fun HomeScreen(
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 210.dp),
+                            columns = GridCells.Adaptive(minSize = 215.dp),
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -279,12 +283,17 @@ fun HomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(ForgeColors.OrangeSoft),
+                                        .background(Color(0xFF1E2027))
+                                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    ForgeIcon(tpl.icon, ForgeColors.BlenderOrange, 22.dp)
+                                    if (tpl.starterTypeId >= 0) {
+                                        AssetPreview3D(typeId = tpl.starterTypeId, size = 40.dp)
+                                    } else {
+                                        ForgeIcon(tpl.icon, ForgeColors.BlenderOrange, 22.dp)
+                                    }
                                 }
                                 Text(tpl.title, color = ForgeColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text(tpl.subtitle, color = ForgeColors.TextSecondary, fontSize = 11.sp)
@@ -481,8 +490,20 @@ private fun ProjectCard(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val assetIcon = AssetCatalog.allAssets.firstOrNull { it.typeId == project.starterTypeId }?.icon
-        ?: ForgeIconType.OBJECT_PROPS
+
+    // Live Last-Scene 3D Viewport Thumbnail (auto-captured on Save / Exit)
+    val thumbBitmap = remember(project.thumbnailPath, project.updatedAt) {
+        val path = project.thumbnailPath
+        if (!path.isNullOrBlank() && File(path).exists()) {
+            try {
+                BitmapFactory.decodeFile(path)?.asImageBitmap()
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -491,30 +512,56 @@ private fun ProjectCard(
             .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
             .clickable { onOpen() }
     ) {
-        // Stylized 3D Viewport Thumbnail Preview
+        // Real 3D Last-Scene Snapshot Thumbnail (or 3D Shaded Starter Preview fallback)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp)
+                .height(96.dp)
                 .background(
                     Brush.linearGradient(
                         listOf(Color(0xFF23262E), Color(0xFF1A1C22))
                     )
                 )
-                .padding(10.dp)
         ) {
-            ForgeIcon(
-                type = assetIcon,
-                tint = ForgeColors.BlenderOrange.copy(alpha = 0.85f),
-                size = 38.dp,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            if (thumbBitmap != null) {
+                Image(
+                    bitmap = thumbBitmap,
+                    contentDescription = project.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Subtle bottom vignette for crisp badge readability
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0x44000000), Color.Transparent, Color(0x55000000))
+                            )
+                        )
+                )
+            } else if (project.starterTypeId >= 0) {
+                AssetPreview3D(
+                    typeId = project.starterTypeId,
+                    size = 64.dp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                ForgeIcon(
+                    type = ForgeIconType.WIREFRAME,
+                    tint = ForgeColors.BlenderOrange.copy(alpha = 0.85f),
+                    size = 38.dp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+
             if (project.lastBackupAt > 0L) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF1E3326))
+                        .background(Color(0xCC1E3326))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -523,12 +570,13 @@ private fun ProjectCard(
                     Text("Backed up", color = ForgeColors.AxisGreen, fontSize = 9.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 Box(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xAA18191D))
+                        .background(Color(0xBB18191D))
                         .clickable { menuOpen = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -568,7 +616,7 @@ private fun ProjectCard(
         }
 
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
@@ -601,6 +649,9 @@ private fun CreateNewProjectModal(
     var projectName by remember { mutableStateOf(initialName) }
     var selectedCategory by remember { mutableStateOf(AssetCategory.SHAPES_3D) }
     var selectedStarterId by remember { mutableIntStateOf(0) } // 0 = Cube, -1 = Empty
+    val starterCategories = remember {
+        listOf(AssetCategory.SHAPES_3D, AssetCategory.SHAPES_2D, AssetCategory.LOW_POLY)
+    }
 
     Box(
         modifier = Modifier
@@ -611,8 +662,8 @@ private fun CreateNewProjectModal(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 480.dp, max = 600.dp)
-                .heightIn(max = 370.dp)
+                .widthIn(min = 500.dp, max = 620.dp)
+                .heightIn(max = 380.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ForgeColors.PanelElevated)
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(18.dp))
@@ -672,7 +723,7 @@ private fun CreateNewProjectModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AssetCategory.entries.forEach { cat ->
+                    starterCategories.forEach { cat ->
                         val active = selectedCategory == cat && selectedStarterId != -1
                         Box(
                             modifier = Modifier
@@ -725,7 +776,7 @@ private fun CreateNewProjectModal(
                 }
             }
 
-            // Asset Grid
+            // Real 3D Shaded Asset Grid
             val items = AssetCatalog.byCategory(selectedCategory)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
@@ -747,12 +798,12 @@ private fun CreateNewProjectModal(
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable { selectedStarterId = item.typeId }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                            .padding(vertical = 6.dp, horizontal = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        ForgeIcon(item.icon, if (picked) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, 20.dp)
-                        Text(item.name, color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AssetPreview3D(typeId = item.typeId, size = 38.dp)
+                        Text(item.name, color = ForgeColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

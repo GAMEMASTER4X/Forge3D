@@ -33,6 +33,8 @@ enum class ForgeIconType {
     EYE, TRASH, DUPLICATE, HOME_RESET, CAMERA_RESET, CAMERA_VIEW, SCENE_CAMERA, SCENE_LIGHT,
     WRENCH, LIGHTBULB, OBJECT_PROPS, SNAP_MAGNET,
     SETTINGS, MORE_VERT, FOLDER_OPEN, SAVE, PENCIL, ARROW_LEFT, SHIELD_CHECK, SHARE,
+    // Phase 1.9 Studio Icons (Reference Board, Render PNG, Focus, Wireframe Overlay)
+    IMAGE_REF, RENDER_IMAGE, FOCUS_TARGET, WIREFRAME_OVERLAY,
     // Asset Library Lucide Icons
     ASSET_CAR, ASSET_TREE, ASSET_HOUSE, ASSET_ROCKET, ASSET_CHAIR, ASSET_HUMAN,
     ASSET_CIRCLE, ASSET_TRIANGLE, ASSET_STAR, ASSET_HEXAGON, ASSET_CYLINDER, ASSET_CONE, ASSET_PYRAMID
@@ -70,6 +72,10 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.ARROW_LEFT -> Lucide.ArrowLeft
     ForgeIconType.SHIELD_CHECK -> Lucide.ShieldCheck
     ForgeIconType.SHARE -> Lucide.Share
+    ForgeIconType.IMAGE_REF -> Lucide.Image
+    ForgeIconType.RENDER_IMAGE -> Lucide.Aperture
+    ForgeIconType.FOCUS_TARGET -> Lucide.Crosshair
+    ForgeIconType.WIREFRAME_OVERLAY -> Lucide.Grid3x3
     ForgeIconType.ASSET_CAR -> Lucide.Car
     ForgeIconType.ASSET_TREE -> Lucide.TreePine
     ForgeIconType.ASSET_HOUSE -> Lucide.House

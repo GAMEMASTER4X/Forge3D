@@ -2,8 +2,14 @@ package com.gamemaster4x.forge3d
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.hypot
@@ -26,6 +32,12 @@ class ForgeViewport(
     private var multiTouch = false
     private var lockedAxis = -1
 
+    @Volatile
+    private var surfaceW = 0
+    @Volatile
+    private var surfaceH = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     init {
         setEGLContextClientVersion(3)
         setRenderer(object : Renderer {
@@ -34,6 +46,8 @@ class ForgeViewport(
             }
 
             override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+                surfaceW = width
+                surfaceH = height
                 NativeEngine.onSurfaceChanged(width, height)
             }
 
@@ -42,6 +56,54 @@ class ForgeViewport(
             }
         })
         renderMode = RENDERMODE_CONTINUOUSLY
+    }
+
+    /**
+     * Captures the live OpenGL ES 3.0 framebuffer safely on the GL thread.
+     * When cleanRender == true, temporarily hides grid/gizmos/outlines/helpers for a clean PNG render!
+     */
+    fun captureFrame(cleanRender: Boolean, onCaptured: (Bitmap?) -> Unit) {
+        val w = surfaceW
+        val h = surfaceH
+        if (w <= 0 || h <= 0) {
+            mainHandler.post { onCaptured(null) }
+            return
+        }
+        queueEvent {
+            val bmp = try {
+                if (cleanRender) NativeEngine.setCleanRenderMode(true)
+                NativeEngine.onDrawFrame()
+                GLES30.glFinish()
+
+                val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+                GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+
+                if (cleanRender) NativeEngine.setCleanRenderMode(false)
+
+                val rgba = ByteArray(w * h * 4)
+                buf.rewind()
+                buf.get(rgba)
+
+                val pixels = IntArray(w * h)
+                for (y in 0 until h) {
+                    val srcRow = (h - 1 - y) * w
+                    val dstRow = y * w
+                    for (x in 0 until w) {
+                        val idx = (srcRow + x) * 4
+                        val r = rgba[idx].toInt() and 0xFF
+                        val g = rgba[idx + 1].toInt() and 0xFF
+                        val b = rgba[idx + 2].toInt() and 0xFF
+                        val a = rgba[idx + 3].toInt() and 0xFF
+                        pixels[dstRow + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            } catch (_: Throwable) {
+                if (cleanRender) NativeEngine.setCleanRenderMode(false)
+                null
+            }
+            mainHandler.post { onCaptured(bmp) }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
