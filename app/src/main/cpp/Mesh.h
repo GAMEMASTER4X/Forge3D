@@ -94,34 +94,21 @@ SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH
 void recomputeFlatNormals(SceneObject& obj);
 void recomputeSmoothNormals(SceneObject& obj);
 
-// Phase 1.12: Selected Face Helper (coplanar region around obj.selectedFace, or Top-Cap fallback)
+// Phase 1.13: Connected Coplanar Quad/Face Selector (never half-triangle!)
 std::vector<size_t> collectSelectedFaceTriangles(const SceneObject& obj);
 
-// Edit Mode Mesh Tools (Distinct from Modifiers, with anti-lag safety caps)
-void extrudeTopFace(SceneObject& obj, float distance);
-void insetTopFace(SceneObject& obj, float factor);
-bool deleteSelectedFace(SceneObject& obj);
-bool subdivideMesh(SceneObject& obj, int maxTris = 12000);
-bool triangulateMesh(SceneObject& obj, int maxTris = 12000);
-void bevelMesh(SceneObject& obj, float amount);
-void loopCutMesh(SceneObject& obj);
-void smoothMesh(SceneObject& obj, float factor);
-void mergeWeldMesh(SceneObject& obj, float threshold);
-
-// Phase 1.12: Join, Slab Slice/Split, Shape Mold & Graph Trace 2D-to-3D
-bool joinMeshes(const std::vector<const SceneObject*>& sources, int newId, const std::string& name, SceneObject& outObj, int maxTris = 12000);
-bool slabSliceMesh(SceneObject& obj, int axis, int slabCount, bool splitParts, std::vector<SceneObject>& outSplitParts, int& nextId, int maxTris = 12000);
-bool applyShapeMold(SceneObject& obj, int moldType, float amount); // 0=Taper, 1=Bend, 2=Twist, 3=Round
+// Object Mode Join & 2D Graph Trace-to-3D
+bool joinMeshes(const std::vector<const SceneObject*>& sources, int newId, const std::string& name, SceneObject& outObj, int maxTris = 250000);
 bool buildMeshFromTrace2D(const SceneObject& graphSheet, int newId, const std::string& name, float depth, float roundness, int smoothSteps, SceneObject& outObj);
 
-// Parametric Object Modifiers (Distinct from Edit Mode!)
-bool applyMirrorModifier(SceneObject& obj, int axis); // 0=X, 1=Y, 2=Z
+// Parametric Object Modifiers (6-Direction: 0=+X, 1=+Y, 2=+Z, 3=-X, 4=-Y, 5=-Z; no low hard cap)
+bool applyMirrorModifier(SceneObject& obj, int axis);
 bool applyArrayModifier(SceneObject& obj, int axis, int count, float offset);
 bool applySolidifyModifier(SceneObject& obj, float thickness);
 void applyDecimateModifier(SceneObject& obj);
 
-// Exporters & Importers
-std::string exportSceneToOBJ(const std::vector<SceneObject>& objects);
+// Exporters & Importers (upAxis: 0=X-Up, 1=Y-Up Godot/Unity, 2=Z-Up Blender/Forge3D default)
+std::string exportSceneToOBJ(const std::vector<SceneObject>& objects, int upAxis = 2);
 std::string exportSceneToF3D(const std::vector<SceneObject>& objects);
 bool importOBJMesh(const std::string& text, int id, const std::string& name, SceneObject& outObj);
 bool importSTLMesh(const uint8_t* data, size_t size, int id, const std::string& name, SceneObject& outObj);

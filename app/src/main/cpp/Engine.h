@@ -58,18 +58,7 @@ public:
     void setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b);
     void setCameraFov(int id, float fov);
 
-    // Edit Mode Mesh Operations (Distinct from Modifiers)
-    void applyExtrude(float distance);
-    void applyInset(float factor);
-    bool applySubdivide();
-    void applyBevel(float amount);
-    void applyLoopCut();
-    void applySmoothMesh(float factor);
-    void applyMergeWeld(float threshold);
-    bool deleteSelectedFace();
-    bool applyTriangulate();
-    bool applySlabSlice(int axis, int slabs, bool splitParts);
-    bool applyShapeMold(int moldType, float amount);
+    // Object Mode Join (Edit Mode tools cleanly cleared for Phase 1.14 redesign)
     bool joinObjects(const std::vector<int>& ids);
 
     // Phase 1.12: 2D Graph Sheet Trace-to-3D Controls
@@ -89,7 +78,7 @@ public:
     void setAppMode(int mode);            // 0=Object, 1=Edit
     void setEditSubMode(int subMode);     // 0=Vertex, 1=Edge, 2=Face
     void setActiveTool(int tool);         // 0=Select, 1=Move, 2=Rotate, 3=Scale
-    void setShadingMode(int mode);        // 0=Wireframe, 1=Solid, 2=Shaded, 3=MatCap
+    void setShadingMode(int mode);        // 0=XRayWire, 1=Solid, 2=Shaded, 3=MatCap, 4=Solid+Quads, 5=Solid+Tris
     void setLightPreset(int preset);      // 0=Studio, 1=Warm Sun, 2=Cool Rim, 3=Soft Ambient
     void setWireframeOverlay(bool on);    // Blender Wireframe Overlay on shaded meshes
     void setBackdropPreset(int preset);   // 0=Dark Studio, 1=Twilight Sky, 2=Daylight Sky, 3=Blueprint
@@ -102,7 +91,7 @@ public:
 
     // Serialization / State Queries
     std::string getSceneStateJson();
-    std::string exportOBJ();
+    std::string exportOBJ(int upAxis = 2);
     std::string exportF3D();
 
 private:

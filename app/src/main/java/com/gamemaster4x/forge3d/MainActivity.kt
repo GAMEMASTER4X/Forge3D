@@ -314,7 +314,7 @@ class MainActivity : ComponentActivity() {
                             val savedF3d = repo.readProjectF3d(proj.id)
                             if (savedF3d != null) NativeEngine.loadF3D(savedF3d)
                             pendingExportPngBytes = null
-                            pendingExportData = NativeEngine.exportOBJ()
+                            pendingExportData = NativeEngine.exportOBJ(2)
                             pendingBackupProjectId = null
                             saveDocLauncher.launch("${proj.name}.obj")
                         },
@@ -349,9 +349,9 @@ class MainActivity : ComponentActivity() {
                         onSaveLocalNow = { thumbBmp ->
                             persistActiveProject(thumbBmp)
                         },
-                        onRequestExportObj = {
+                        onRequestExportObj = { upAxis ->
                             pendingExportPngBytes = null
-                            pendingExportData = NativeEngine.exportOBJ()
+                            pendingExportData = NativeEngine.exportOBJ(upAxis)
                             pendingBackupProjectId = null
                             saveDocLauncher.launch("${current.name}.obj")
                         },

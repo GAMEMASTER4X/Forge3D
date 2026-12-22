@@ -82,9 +82,6 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setCameraFov(J
     engine().setCameraFov(id, fov);
 }
 
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyExtrude(JNIEnv*, jobject, jfloat dist) { engine().applyExtrude(dist); }
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyInset(JNIEnv*, jobject, jfloat factor) { engine().applyInset(factor); }
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySubdivide(JNIEnv*, jobject) { engine().applySubdivide(); }
 
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setAppMode(JNIEnv*, jobject, jint mode) { engine().setAppMode(mode); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setEditSubMode(JNIEnv*, jobject, jint subMode) { engine().setEditSubMode(subMode); }
@@ -101,8 +98,8 @@ JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_redo(JNIEn
 JNIEXPORT jstring JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_getSceneStateJson(JNIEnv* env, jobject) {
     return env->NewStringUTF(engine().getSceneStateJson().c_str());
 }
-JNIEXPORT jstring JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_exportOBJ(JNIEnv* env, jobject) {
-    return env->NewStringUTF(engine().exportOBJ().c_str());
+JNIEXPORT jstring JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_exportOBJ(JNIEnv* env, jobject, jint upAxis) {
+    return env->NewStringUTF(engine().exportOBJ(upAxis).c_str());
 }
 JNIEXPORT jstring JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_exportF3D(JNIEnv* env, jobject) {
     return env->NewStringUTF(engine().exportF3D().c_str());
@@ -122,22 +119,6 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSmoothShadi
     gEngine->setSmoothShading(smooth == JNI_TRUE);
 }
 
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyBevel(JNIEnv*, jobject, jfloat amount) {
-    gEngine->applyBevel(amount);
-}
-
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyLoopCut(JNIEnv*, jobject) {
-    gEngine->applyLoopCut();
-}
-
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySmoothMesh(JNIEnv*, jobject, jfloat factor) {
-    gEngine->applySmoothMesh(factor);
-}
-
-JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyMergeWeld(JNIEnv*, jobject, jfloat threshold) {
-    gEngine->applyMergeWeld(threshold);
-}
-
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyMirrorModifier(JNIEnv*, jobject, jint axis) {
     return gEngine->applyMirrorModifier(axis) ? JNI_TRUE : JNI_FALSE;
 }
@@ -155,18 +136,6 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyDecimateM
 }
 
 
-JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_deleteSelectedFace(JNIEnv*, jobject) {
-    return engine().deleteSelectedFace() ? JNI_TRUE : JNI_FALSE;
-}
-JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyTriangulate(JNIEnv*, jobject) {
-    return engine().applyTriangulate() ? JNI_TRUE : JNI_FALSE;
-}
-JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySlabSlice(JNIEnv*, jobject, jint axis, jint slabs, jboolean splitParts) {
-    return engine().applySlabSlice(axis, slabs, splitParts == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
-}
-JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyShapeMold(JNIEnv*, jobject, jint moldType, jfloat amount) {
-    return engine().applyShapeMold(moldType, amount) ? JNI_TRUE : JNI_FALSE;
-}
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_joinObjects(JNIEnv* env, jobject, jintArray idsArr) {
     if (!idsArr) return JNI_FALSE;
     jsize len = env->GetArrayLength(idsArr);

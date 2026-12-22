@@ -39,6 +39,8 @@ void main() {
         if (uOutlineExpand > 0.003) {
             clipPos.z += 0.0025 * clipPos.w;
         }
+    } else if (uOutlineExpand < 0.0) {
+        clipPos.z += uOutlineExpand * clipPos.w;
     }
     gl_Position = clipPos;
     gl_PointSize = 11.0;
@@ -78,7 +80,7 @@ void main() {
         return;
     }
     if (uPassType == 3) {
-        FragColor = vec4(0.09, 0.10, 0.12, 0.72);
+        FragColor = vec4(0.08, 0.09, 0.11, 0.88);
         return;
     }
 
@@ -88,7 +90,7 @@ void main() {
         FragColor = vec4(uColor * 0.92, 1.0);
         return;
     }
-    if (uShadingMode == 1) {
+    if (uShadingMode == 1 || uShadingMode == 4 || uShadingMode == 5) {
         float hemi = 0.56 + 0.44 * clamp(dot(N, normalize(vec3(0.4, -0.5, 0.85))), -0.3, 1.0);
         FragColor = vec4(uColor * hemi + uColor * uEmission * 0.4, uAlpha);
         return;
@@ -315,31 +317,6 @@ static void buildSmallCube(std::vector<float>& out, Vec3 c, float h) {
     pushQuad3D(out, p000, p001, p011, p010);
 }
 
-static void buildCurvedRotateArc(std::vector<float>& out, Vec3 center, Vec3 u, Vec3 v, float radius, float tubeR) {
-    const int steps = 16;
-    const float startDeg = 18.0f;
-    const float endDeg = 72.0f;
-    auto arcPt = [&](float deg) -> Vec3 {
-        float rad = deg2rad(deg);
-        return center + (u * std::cos(rad) + v * std::sin(rad)) * radius;
-    };
-    for (int i = 0; i < steps; ++i) {
-        float d0 = startDeg + (endDeg - startDeg) * float(i) / steps;
-        float d1 = startDeg + (endDeg - startDeg) * float(i + 1) / steps;
-        buildCylinder(out, arcPt(d0), arcPt(d1), tubeR, 8);
-    }
-    const float coneLen = tubeR * 6.0f;
-    const float coneR = tubeR * 2.8f;
-
-    Vec3 pStart = arcPt(startDeg);
-    Vec3 tStart = (arcPt(startDeg) - arcPt(startDeg + 6.0f)).normalized();
-    buildCone(out, pStart, pStart + tStart * coneLen, coneR, 12);
-
-    Vec3 pEnd = arcPt(endDeg);
-    Vec3 tEnd = (arcPt(endDeg) - arcPt(endDeg - 6.0f)).normalized();
-    buildCone(out, pEnd, pEnd + tEnd * coneLen, coneR, 12);
-}
-
 static std::vector<Vertex> buildSmoothNormalVertices(const std::vector<Vertex>& verts) {
     using Key = std::tuple<long long, long long, long long>;
     std::map<Key, Vec3> accum;
@@ -361,6 +338,7 @@ static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) 
     using EdgeKey = std::pair<PosKey, PosKey>;
     struct EdgeRec {
         uint32_t a, b;
+        PosKey ka, kb;
         Vec3 n1;
         int count;
         bool sharp;
@@ -371,6 +349,7 @@ static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) 
     };
 
     std::map<EdgeKey, EdgeRec> edges;
+    std::map<PosKey, int> vertexTriDegree;
     for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
         uint32_t tri[3] = {obj.indices[i], obj.indices[i + 1], obj.indices[i + 2]};
         if (tri[0] >= obj.vertices.size() || tri[1] >= obj.vertices.size() || tri[2] >= obj.vertices.size()) continue;
@@ -384,10 +363,11 @@ static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) 
             uint32_t v = tri[(e + 1) % 3];
             PosKey ku = makePos(u);
             PosKey kv = makePos(v);
+            vertexTriDegree[ku]++;
             EdgeKey ek = (ku < kv) ? EdgeKey{ku, kv} : EdgeKey{kv, ku};
             auto it = edges.find(ek);
             if (it == edges.end()) {
-                edges[ek] = {u, v, fn, 1, false};
+                edges[ek] = {u, v, ku, kv, fn, 1, false};
             } else {
                 it->second.count++;
                 if (dot(it->second.n1, fn) < 0.995f) {
@@ -397,32 +377,54 @@ static std::vector<uint32_t> buildSharpWireframeIndices(const SceneObject& obj) 
         }
     }
 
+    // Smart Topology: show boundary edges, crease/quad edges, AND radial fan spokes (e.g. cylinder caps with degree >= 7)
+    // while hiding interior diagonals of flat quads!
     std::vector<uint32_t> lineIdx;
     lineIdx.reserve(edges.size() * 2);
     for (const auto& kv : edges) {
-        if (kv.second.count == 1 || kv.second.sharp) {
-            lineIdx.push_back(kv.second.a);
-            lineIdx.push_back(kv.second.b);
+        const auto& rec = kv.second;
+        bool isFanSpoke = (vertexTriDegree[rec.ka] >= 7 || vertexTriDegree[rec.kb] >= 7);
+        if (rec.count == 1 || rec.sharp || isFanSpoke) {
+            lineIdx.push_back(rec.a);
+            lineIdx.push_back(rec.b);
         }
     }
     return lineIdx;
 }
 
-static std::string escapeJson(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
-        if (c == '"' || c == '\\') out.push_back('\\');
-        if (c >= 0x20) out.push_back(c);
+static std::vector<uint32_t> buildAllTriangleWireframeIndices(const SceneObject& obj) {
+    using PosKey = std::tuple<long long, long long, long long>;
+    using EdgeKey = std::pair<PosKey, PosKey>;
+    auto makePos = [&](uint32_t idx) -> PosKey {
+        const auto& v = obj.vertices[idx];
+        return {std::llround(v.x * 1000.0), std::llround(v.y * 1000.0), std::llround(v.z * 1000.0)};
+    };
+    std::map<EdgeKey, std::pair<uint32_t, uint32_t>> edges;
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        uint32_t tri[3] = {obj.indices[i], obj.indices[i + 1], obj.indices[i + 2]};
+        if (tri[0] >= obj.vertices.size() || tri[1] >= obj.vertices.size() || tri[2] >= obj.vertices.size()) continue;
+        for (int e = 0; e < 3; ++e) {
+            uint32_t u = tri[e];
+            uint32_t v = tri[(e + 1) % 3];
+            PosKey ku = makePos(u);
+            PosKey kv = makePos(v);
+            EdgeKey ek = (ku < kv) ? EdgeKey{ku, kv} : EdgeKey{kv, ku};
+            if (edges.find(ek) == edges.end()) {
+                edges[ek] = {u, v};
+            }
+        }
     }
-    return out;
+    std::vector<uint32_t> lineIdx;
+    lineIdx.reserve(edges.size() * 2);
+    for (const auto& kv : edges) {
+        lineIdx.push_back(kv.second.first);
+        lineIdx.push_back(kv.second.second);
+    }
+    return lineIdx;
 }
 
 ForgeEngine::ForgeEngine() {
-    SceneObject cube = createPrimitive(PrimitiveType::Cube, nextId_++, "Cube");
-    cube.color = {0.72f, 0.75f, 0.80f};
-    objects_.push_back(cube);
-    selectedId_ = cube.id;
+    resetScene(0);
 }
 
 void ForgeEngine::onSurfaceCreated() {
@@ -651,13 +653,15 @@ void ForgeEngine::onDrawFrame() {
         drawGridAndAxes(vp);
     }
 
+    bool showSelection = !cleanRenderMode_ && (activeCameraId_ == -1);
+
     // Pass A: Draw all visible Mesh objects & 3D Ground Reference Image Planes
     for (const auto& obj : objects_) {
         if (!obj.visible) continue;
         if (obj.objectType == 0) {
-            drawObject(obj, vp, camPos, lightDir, !cleanRenderMode_ && obj.id == selectedId_);
+            drawObject(obj, vp, camPos, lightDir, showSelection && obj.id == selectedId_);
         } else if (obj.objectType == 3) {
-            drawImagePlane(obj, vp, !cleanRenderMode_ && obj.id == selectedId_);
+            drawImagePlane(obj, vp, showSelection && obj.id == selectedId_);
         }
     }
 
@@ -667,16 +671,17 @@ void ForgeEngine::onDrawFrame() {
             if (!obj.visible) continue;
             if (activeCameraId_ != -1 && obj.id == activeCameraId_) continue;
             if (obj.objectType == 1) {
-                drawCameraWireframe(obj, vp, obj.id == selectedId_);
+                drawCameraWireframe(obj, vp, showSelection && obj.id == selectedId_);
             } else if (obj.objectType == 2) {
-                drawLightWireframe(obj, vp, camPos, obj.id == selectedId_);
+                drawLightWireframe(obj, vp, camPos, showSelection && obj.id == selectedId_);
             } else if (obj.objectType == 4) {
-                drawGraphSheet(obj, vp, obj.id == selectedId_);
+                drawGraphSheet(obj, vp, showSelection && obj.id == selectedId_);
             }
         }
 
-        if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
-            if (activeCameraId_ == -1 || sel->id != activeCameraId_) {
+        // Phase 1.13: Strictly hide gizmo inside Camera View so objects cannot be accidentally moved
+        if (activeCameraId_ == -1) {
+            if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
                 drawGizmo(sel->position, vp);
             }
         }
@@ -1087,7 +1092,15 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
             glDrawElements(GL_LINES, static_cast<GLsizei>(wireIdx.size()), GL_UNSIGNED_INT, 0);
         }
     } else {
+        bool wantsWire = !cleanRenderMode_ && (shadingMode_ == 4 || shadingMode_ == 5 || wireframeOverlay_ || (isSelected && appMode_ == 1));
+        if (wantsWire) {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1.5f, 2.0f);
+        }
         glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
+        if (wantsWire) {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
 
         // Pass 2: Blender-Orange Silhouette Outline SECOND (depth-tested behind solid mesh, smooth corners!)
         if (isSelected) {
@@ -1117,15 +1130,17 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
             glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)(3 * sizeof(float)));
         }
 
-        // Blender Wireframe Overlay (always auto-shown in Edit Mode so Loop Cut / Subdivide / Bevel are 100% visible!)
-        if ((wireframeOverlay_ || (isSelected && appMode_ == 1)) && !cleanRenderMode_) {
-            std::vector<uint32_t> wireIdx = buildSharpWireframeIndices(obj);
+        // Phase 1.13: Zero-Tearing Solid+Wireframe Overlay (Mode 4 = Smart Quads/Tris, Mode 5 = Full Triangles)
+        if (wantsWire) {
+            std::vector<uint32_t> wireIdx = (shadingMode_ == 5)
+                ? buildAllTriangleWireframeIndices(obj)
+                : buildSharpWireframeIndices(obj);
             if (!wireIdx.empty()) {
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER, wireIdx.size() * sizeof(uint32_t), wireIdx.data(), GL_STREAM_DRAW);
                 glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 3);
-                glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0012f);
-                glLineWidth(isSelected && appMode_ == 1 ? 1.55f : 1.25f);
+                glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), -0.0014f);
+                glLineWidth((shadingMode_ == 4 || shadingMode_ == 5 || (isSelected && appMode_ == 1)) ? 1.6f : 1.25f);
                 glDrawElements(GL_LINES, static_cast<GLsizei>(wireIdx.size()), GL_UNSIGNED_INT, 0);
             }
         }
@@ -1140,7 +1155,7 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glEnable(GL_DEPTH_TEST);
     }
 
-    // Phase 1.12: Highlight exact tapped coplanar face in bright translucent orange in Edit Mode (Face sub-mode)
+    // Phase 1.13: Zero Z-Fighting Connected Quad/Coplanar Face Highlight (PolygonOffset + Camera-Side Nudge!)
     if (isSelected && appMode_ == 1 && editSubMode_ == 2 && !cleanRenderMode_) {
         std::vector<size_t> selTris = collectSelectedFaceTriangles(obj);
         if (!selTris.empty()) {
@@ -1153,12 +1168,16 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
                 Vec3 a = model.transformPoint({va.x, va.y, va.z});
                 Vec3 b = model.transformPoint({vb.x, vb.y, vb.z});
                 Vec3 c = model.transformPoint({vc.x, vc.y, vc.z});
-                Vec3 n = cross(b - a, c - a).normalized() * 0.004f;
-                pushTri(hlVerts, a + n, b + n, c + n);
+                Vec3 ctr = (a + b + c) * (1.0f / 3.0f);
+                Vec3 towardCam = (camPos - ctr).normalized() * 0.008f;
+                pushTri(hlVerts, a + towardCam, b + towardCam, c + towardCam);
             }
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-2.5f, -2.5f);
             glDepthMask(GL_FALSE);
-            drawGizmoMesh(hlVerts, {1.0f, 0.56f, 0.08f}, 0.48f, vp, GL_TRIANGLES);
+            drawGizmoMesh(hlVerts, {1.0f, 0.56f, 0.08f}, 0.50f, vp, GL_TRIANGLES);
             glDepthMask(GL_TRUE);
+            glDisable(GL_POLYGON_OFFSET_FILL);
         }
     }
 
@@ -1197,23 +1216,7 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 camDir;
     computeCameraSigns(o, sx, sy, sz, camDir);
 
-    if (activeAxis_ == -1) {
-        Vec3 worldUp = (std::abs(camDir.z) < 0.96f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(1.0f, 0.0f, 0.0f);
-        Vec3 camRight = cross(worldUp, camDir).normalized();
-        Vec3 camUp = cross(camDir, camRight).normalized();
-        std::vector<float> ringVerts;
-        const int segs = 40;
-        float r = s * 0.42f;
-        for (int i = 0; i < segs; ++i) {
-            float a = 2.0f * PI * i / segs;
-            Vec3 pt = o + (camRight * std::cos(a) + camUp * std::sin(a)) * r;
-            ringVerts.insert(ringVerts.end(), {pt.x, pt.y, pt.z});
-        }
-        glLineWidth(1.5f);
-        drawGizmoMesh(ringVerts, {0.88f, 0.90f, 0.94f}, 0.28f, vp, GL_LINE_LOOP);
-    }
-
-    float shaftR = s * 0.015f;
+    float shaftR = s * 0.018f;
     float headR = s * 0.072f;
     float headLen = s * 0.24f;
     float startOff = s * 0.18f;
@@ -1223,13 +1226,14 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
     Vec3 colY = (activeAxis_ == 1) ? Vec3(0.42f, 1.0f, 0.52f) : Vec3(0.22f, 0.80f, 0.36f);
     Vec3 colZ = (activeAxis_ == 2) ? Vec3(0.45f, 0.74f, 1.0f) : Vec3(0.20f, 0.54f, 0.98f);
 
-    bool hideX = (activeAxis_ == -1 && std::abs(camDir.x) > 0.90f);
-    bool hideY = (activeAxis_ == -1 && std::abs(camDir.y) > 0.90f);
-    bool hideZ = (activeAxis_ == -1 && std::abs(camDir.z) > 0.90f);
+    // Move & Scale: hide an axis arrow when it points almost straight into the camera
+    bool hideLinearX = (activeAxis_ == -1 && std::abs(camDir.x) > 0.90f);
+    bool hideLinearY = (activeAxis_ == -1 && std::abs(camDir.y) > 0.90f);
+    bool hideLinearZ = (activeAxis_ == -1 && std::abs(camDir.z) > 0.90f);
 
-    bool showX = (activeAxis_ == 0) || (activeAxis_ == -1 && !hideX);
-    bool showY = (activeAxis_ == 1) || (activeAxis_ == -1 && !hideY);
-    bool showZ = (activeAxis_ == 2) || (activeAxis_ == -1 && !hideZ);
+    bool showX = (activeAxis_ == 0) || (activeAxis_ == -1 && !hideLinearX);
+    bool showY = (activeAxis_ == 1) || (activeAxis_ == -1 && !hideLinearY);
+    bool showZ = (activeAxis_ == 2) || (activeAxis_ == -1 && !hideLinearZ);
 
     std::vector<float> vx, vy, vz;
     if (activeTool_ == 1) {
@@ -1249,53 +1253,59 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
             buildCone(vz, o + d * shaftEnd, o + d * (shaftEnd + headLen), headR);
         }
     } else if (activeTool_ == 2) {
-        // Phase 1.11: Bold, Easy-to-Grab 3D Curved Double-Headed Arrows (100% Exact Blender Z-Up XYZ!)
+        // Phase 1.13: 3D Round-Tube Curved Double-Headed Arrows (same crisp 3D look as Move/Scale, NEVER flat!)
+        // + Prisma3D-style auto-hide when an arc plane is viewed edge-on (|dot(camDir, axis)| < 0.22)
         float rad = s * 0.92f;
-        float halfW = s * 0.042f;
-        float headW = s * 0.105f;
-        float headLen = s * 0.16f;
-        const int arcSegs = 20;
-        const float aStart = 0.26f; // ~15 deg
-        const float aEnd   = 1.31f; // ~75 deg (clean 60 deg arc per axis, zero clutter!)
-        auto drawBoldArcArrow = [&](const Vec3& u, const Vec3& v, const Vec3& col, bool isActive) {
-            float wMul = isActive ? 1.35f : 1.0f;
-            float hw = halfW * wMul;
-            float aw = headW * wMul;
-            std::vector<float> tris;
-            auto pushTri = [&](const Vec3& p0, const Vec3& p1, const Vec3& p2) {
-                tris.insert(tris.end(), {p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z});
-            };
-            // Thick ribbon body
+        float tubeR = s * 0.022f;
+        float coneR = s * 0.068f;
+        float coneL = s * 0.17f;
+        const int arcSegs = 18;
+        const float aStart = 0.30f;
+        const float aEnd   = 1.27f;
+
+        auto build3DArcArrow = [&](std::vector<float>& out, const Vec3& u, const Vec3& v, bool isActive) {
+            float mul = isActive ? 1.22f : 1.0f;
+            float tr = tubeR * mul;
+            float cr = coneR * mul;
             for (int i = 0; i < arcSegs; ++i) {
                 float t0 = aStart + (aEnd - aStart) * (float(i) / arcSegs);
                 float t1 = aStart + (aEnd - aStart) * (float(i + 1) / arcSegs);
-                Vec3 r0 = u * std::cos(t0) + v * std::sin(t0);
-                Vec3 r1 = u * std::cos(t1) + v * std::sin(t1);
-                Vec3 p0In  = o + r0 * (rad - hw), p0Out = o + r0 * (rad + hw);
-                Vec3 p1In  = o + r1 * (rad - hw), p1Out = o + r1 * (rad + hw);
-                pushTri(p0In, p0Out, p1Out);
-                pushTri(p0In, p1Out, p1In);
+                Vec3 p0 = o + (u * std::cos(t0) + v * std::sin(t0)) * rad;
+                Vec3 p1 = o + (u * std::cos(t1) + v * std::sin(t1)) * rad;
+                buildCylinder(out, p0, p1, tr);
             }
-            // Start arrowhead (pointing -tangent at aStart)
-            Vec3 rS = u * std::cos(aStart) + v * std::sin(aStart);
-            Vec3 tanS = (u * (-std::sin(aStart)) + v * std::cos(aStart)) * (-1.0f);
-            Vec3 baseS = o + rS * rad;
-            pushTri(baseS + tanS * headLen, baseS + rS * aw, baseS - rS * aw);
-            // End arrowhead (pointing +tangent at aEnd)
-            Vec3 rE = u * std::cos(aEnd) + v * std::sin(aEnd);
-            Vec3 tanE = (u * (-std::sin(aEnd)) + v * std::cos(aEnd));
-            Vec3 baseE = o + rE * rad;
-            pushTri(baseE + tanE * headLen, baseE + rE * aw, baseE - rE * aw);
+            // Start 3D cone tip (pointing -tangent)
+            Vec3 pS = o + (u * std::cos(aStart) + v * std::sin(aStart)) * rad;
+            Vec3 tanS = (u * (-std::sin(aStart)) + v * std::cos(aStart)).normalized() * (-1.0f);
+            buildCone(out, pS, pS + tanS * coneL, cr);
+            // End 3D cone tip (pointing +tangent)
+            Vec3 pE = o + (u * std::cos(aEnd) + v * std::sin(aEnd)) * rad;
+            Vec3 tanE = (u * (-std::sin(aEnd)) + v * std::cos(aEnd)).normalized();
+            buildCone(out, pE, pE + tanE * coneL, cr);
 
-            glDisable(GL_CULL_FACE);
-            drawGizmoMesh(tris, col, isActive ? 1.0f : 0.94f, vp, GL_TRIANGLES);
+            // Show crisp 3D 360-deg Guide Ring ONLY while actively dragging this axis!
+            if (isActive) {
+                std::vector<float> guideRing;
+                const int rSegs = 48;
+                guideRing.reserve(rSegs * 3);
+                for (int k = 0; k < rSegs; ++k) {
+                    float a = 2.0f * PI * float(k) / float(rSegs);
+                    Vec3 pt = o + (u * std::cos(a) + v * std::sin(a)) * rad;
+                    guideRing.insert(guideRing.end(), {pt.x, pt.y, pt.z});
+                }
+                glLineWidth(2.0f);
+                drawGizmoMesh(guideRing, Vec3(1.0f, 1.0f, 1.0f), 0.48f, vp, GL_LINE_LOOP);
+            }
         };
-        // Exact Z-Up: Red X in YZ plane, Green Y in XZ plane, Blue Z in XY horizontal plane
-        if (activeAxis_ == -1 || activeAxis_ == 0) drawBoldArcArrow({0, 1, 0}, {0, 0, 1}, colX, activeAxis_ == 0);
-        if (activeAxis_ == -1 || activeAxis_ == 1) drawBoldArcArrow({1, 0, 0}, {0, 0, 1}, colY, activeAxis_ == 1);
-        if (activeAxis_ == -1 || activeAxis_ == 2) drawBoldArcArrow({1, 0, 0}, {0, 1, 0}, colZ, activeAxis_ == 2);
-        glEnable(GL_DEPTH_TEST);
-        return;
+
+        bool showRotX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.22f);
+        bool showRotY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.22f);
+        bool showRotZ = (activeAxis_ == 2) || (activeAxis_ == -1 && std::abs(camDir.z) >= 0.22f);
+
+        // Camera-facing quadrants strictly aligned to Blender Z-Up (Red=X in YZ, Green=Y in XZ, Blue=Z in XY)
+        if (showRotX) build3DArcArrow(vx, {0, sy, 0}, {0, 0, sz}, activeAxis_ == 0);
+        if (showRotY) build3DArcArrow(vy, {sx, 0, 0}, {0, 0, sz}, activeAxis_ == 1);
+        if (showRotZ) build3DArcArrow(vz, {sx, 0, 0}, {0, sy, 0}, activeAxis_ == 2);
     } else if (activeTool_ == 3) {
         float cubeH = s * 0.072f;
         if (showX) {
@@ -1337,7 +1347,7 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
     dragAccum_ = 0.0f;
     auto* sel = findSelected();
     if (!sel || !sel->visible || activeTool_ < 1 || activeTool_ > 3) return -1;
-    if (activeCameraId_ != -1 && sel->id == activeCameraId_) return -1;
+    if (activeCameraId_ != -1) return -1; // Phase 1.13: Lock objects completely inside Camera View
 
     Mat4 vp = getViewProj();
     Vec3 o = sel->position;
@@ -1366,12 +1376,18 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
         }
     } else if (activeTool_ == 2) {
         float rad = s * 0.92f;
-        Vec3 us[3] = {{0, 1, 0}, {1, 0, 0}, {1, 0, 0}};
-        Vec3 vs[3] = {{0, 0, 1}, {0, 0, 1}, {0, 1, 0}};
+        Vec3 us[3] = {{0, sy, 0}, {sx, 0, 0}, {sx, 0, 0}};
+        Vec3 vs[3] = {{0, 0, sz}, {0, 0, sz}, {0, sy, 0}};
+        bool rotHidden[3] = {
+            std::abs(camDir.x) < 0.22f,
+            std::abs(camDir.y) < 0.22f,
+            std::abs(camDir.z) < 0.22f
+        };
         const int segs = 18;
-        const float aStart = 0.16f;
-        const float aEnd   = 1.42f;
+        const float aStart = 0.20f;
+        const float aEnd   = 1.37f;
         for (int axis = 0; axis < 3; ++axis) {
+            if (rotHidden[axis]) continue;
             for (int k = 0; k < segs; ++k) {
                 float a0 = aStart + (aEnd - aStart) * (float(k) / segs);
                 float a1 = aStart + (aEnd - aStart) * (float(k + 1) / segs);
@@ -1558,7 +1574,7 @@ void ForgeEngine::setActiveCameraView(int cameraId) {
 
 void ForgeEngine::tapSelect(float normX, float normY) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (objects_.empty()) return;
+    if (objects_.empty() || activeCameraId_ != -1) return; // Phase 1.13: Lock object selection inside Camera View
 
     if (traceDrawMode_) {
         if (auto* sel = findSelected(); sel && sel->visible && sel->objectType == 4) {
@@ -1884,16 +1900,6 @@ void ForgeEngine::setCameraFov(int id, float fov) {
     }
 }
 
-void ForgeEngine::applyExtrude(float distance) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); extrudeTopFace(*sel, distance); }
-}
-
-void ForgeEngine::applyInset(float factor) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) { pushUndoSnapshot(); insetTopFace(*sel, factor); }
-}
-
 int ForgeEngine::addImagePlane(const uint8_t* rgba, int imgW, int imgH, const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!rgba || imgW <= 0 || imgH <= 0) return -1;
@@ -1916,94 +1922,6 @@ void ForgeEngine::setSmoothShading(bool smooth) {
     }
 }
 
-bool ForgeEngine::applySubdivide() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        if (sel->indices.size() / 3 * 4 > 12000) return false;
-        pushUndoSnapshot();
-        return subdivideMesh(*sel, 12000);
-    }
-    return false;
-}
-
-void ForgeEngine::applyBevel(float amount) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        bevelMesh(*sel, amount);
-    }
-}
-
-void ForgeEngine::applyLoopCut() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        loopCutMesh(*sel);
-    }
-}
-
-void ForgeEngine::applySmoothMesh(float factor) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        smoothMesh(*sel, factor);
-    }
-}
-
-void ForgeEngine::applyMergeWeld(float threshold) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        mergeWeldMesh(*sel, threshold);
-    }
-}
-
-bool ForgeEngine::deleteSelectedFace() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        return forge::deleteSelectedFace(*sel);
-    }
-    return false;
-}
-
-bool ForgeEngine::applyTriangulate() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        return forge::triangulateMesh(*sel, 12000);
-    }
-    return false;
-}
-
-bool ForgeEngine::applySlabSlice(int axis, int slabs, bool splitParts) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto* sel = findSelected();
-    if (!sel || sel->objectType != 0) return false;
-    pushUndoSnapshot();
-    int selId = sel->id;
-    std::vector<SceneObject> parts;
-    bool ok = forge::slabSliceMesh(*sel, axis, slabs, splitParts, parts, nextId_, 12000);
-    if (!ok) return false;
-    if (splitParts && !parts.empty()) {
-        objects_.erase(std::remove_if(objects_.begin(), objects_.end(),
-            [selId](const SceneObject& o) { return o.id == selId; }), objects_.end());
-        int firstNewId = parts.front().id;
-        for (auto& pt : parts) objects_.push_back(std::move(pt));
-        selectedId_ = firstNewId;
-    }
-    return true;
-}
-
-bool ForgeEngine::applyShapeMold(int moldType, float amount) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
-        pushUndoSnapshot();
-        return forge::applyShapeMold(*sel, moldType, amount);
-    }
-    return false;
-}
-
 bool ForgeEngine::joinObjects(const std::vector<int>& ids) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (ids.size() < 2) return false;
@@ -2016,7 +1934,7 @@ bool ForgeEngine::joinObjects(const std::vector<int>& ids) {
     pushUndoSnapshot();
     int newId = nextId_++;
     SceneObject joined;
-    if (!forge::joinMeshes(srcs, newId, "Joined." + std::to_string(newId), joined, 12000)) return false;
+    if (!forge::joinMeshes(srcs, newId, "Joined." + std::to_string(newId), joined, 250000)) return false;
     objects_.erase(std::remove_if(objects_.begin(), objects_.end(),
         [&ids](const SceneObject& o) {
             return o.objectType == 0 && std::find(ids.begin(), ids.end(), o.id) != ids.end();
@@ -2116,6 +2034,16 @@ void ForgeEngine::setWireframeOverlay(bool on) { std::lock_guard<std::mutex> l(m
 void ForgeEngine::setBackdropPreset(int preset) { std::lock_guard<std::mutex> l(mutex_); backdropPreset_ = std::clamp(preset, 0, 3); }
 void ForgeEngine::setCleanRenderMode(bool clean) { std::lock_guard<std::mutex> l(mutex_); cleanRenderMode_ = clean; }
 
+static std::string escapeJson(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 4);
+    for (char c : s) {
+        if (c == '"' || c == '\\') out.push_back('\\');
+        if (static_cast<unsigned char>(c) >= 0x20) out.push_back(c);
+    }
+    return out;
+}
+
 std::string ForgeEngine::getSceneStateJson() {
     std::lock_guard<std::mutex> lock(mutex_);
     int totalTris = 0;
@@ -2159,9 +2087,9 @@ std::string ForgeEngine::getSceneStateJson() {
     return ss.str();
 }
 
-std::string ForgeEngine::exportOBJ() {
+std::string ForgeEngine::exportOBJ(int upAxis) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return exportSceneToOBJ(objects_);
+    return exportSceneToOBJ(objects_, upAxis);
 }
 
 std::string ForgeEngine::exportF3D() {

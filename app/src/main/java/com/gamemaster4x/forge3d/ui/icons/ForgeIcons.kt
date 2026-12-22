@@ -25,7 +25,7 @@ enum class ForgeIconType {
     SELECT, MOVE, ROTATE, SCALE,
     EXTRUDE, INSET, BEVEL, LOOP_CUT, KNIFE, SUBDIVIDE, BRIDGE, SPIN, MERGE,
     VERTEX, EDGE, FACE,
-    WIREFRAME, SOLID, SHADED, MATCAP,
+    WIREFRAME, SOLID_QUAD_WIRE, SOLID_TRI_WIRE, SOLID, SHADED, MATCAP,
     MIRROR, SUBSURF, BOOLEAN_OP, ARRAY, SOLIDIFY, SMOOTH, DISPLACE,
     PERSP_ORTHO,
     // Official Lucide UI & Studio Icons
@@ -268,6 +268,32 @@ fun ForgeIcon(
                 }
                 drawPath(frontLeftFace, ForgeColors.BlenderOrange.copy(alpha = 0.85f))
                 drawPath(frontLeftFace, ForgeColors.BlenderOrange, style = thinStroke)
+            }
+            ForgeIconType.SOLID_QUAD_WIRE -> {
+                // Filled Solid Globe + Clean Quad Grid Lines (Solid + Smart Quads/Tris mode)
+                val cx = w * 0.5f; val cy = h * 0.5f; val r = w * 0.36f
+                drawCircle(tint.copy(alpha = 0.28f), radius = r, center = Offset(cx, cy))
+                drawCircle(tint, radius = r, center = Offset(cx, cy), style = thinStroke)
+                val q = r * 0.56f
+                drawLine(tint, Offset(cx - q, cy - q), Offset(cx + q, cy - q), s * 0.72f, StrokeCap.Round)
+                drawLine(tint, Offset(cx - q, cy + q), Offset(cx + q, cy + q), s * 0.72f, StrokeCap.Round)
+                drawLine(tint, Offset(cx - q, cy - q), Offset(cx - q, cy + q), s * 0.72f, StrokeCap.Round)
+                drawLine(tint, Offset(cx + q, cy - q), Offset(cx + q, cy + q), s * 0.72f, StrokeCap.Round)
+                drawLine(tint, Offset(cx, cy - r * 0.92f), Offset(cx, cy + r * 0.92f), s * 0.65f, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.92f, cy), Offset(cx + r * 0.92f, cy), s * 0.65f, StrokeCap.Round)
+            }
+            ForgeIconType.SOLID_TRI_WIRE -> {
+                // Filled Solid Globe + Full Triangle Lattice Lines (Solid + Full Triangles mode)
+                val cx = w * 0.5f; val cy = h * 0.5f; val r = w * 0.36f
+                drawCircle(tint.copy(alpha = 0.28f), radius = r, center = Offset(cx, cy))
+                drawCircle(tint, radius = r, center = Offset(cx, cy), style = thinStroke)
+                val top = Offset(cx, cy - r * 0.88f)
+                val bl = Offset(cx - r * 0.78f, cy + r * 0.52f)
+                val br = Offset(cx + r * 0.78f, cy + r * 0.52f)
+                val p = Path().apply { moveTo(top.x, top.y); lineTo(br.x, br.y); lineTo(bl.x, bl.y); close() }
+                drawPath(p, tint, style = Stroke(width = s * 0.72f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawLine(tint, top, Offset(cx, cy + r * 0.52f), s * 0.65f, StrokeCap.Round)
+                drawLine(tint, Offset(cx - r * 0.40f, cy - r * 0.18f), Offset(cx + r * 0.40f, cy - r * 0.18f), s * 0.65f, StrokeCap.Round)
             }
             ForgeIconType.SOLID -> {
                 drawCircle(tint.copy(alpha = 0.88f), w * 0.36f, Offset(w * 0.5f, h * 0.5f))

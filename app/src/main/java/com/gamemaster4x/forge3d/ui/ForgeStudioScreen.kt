@@ -70,7 +70,7 @@ import java.util.Locale
 
 private enum class ActivePopup { NONE, ADD_LIBRARY, PROJECT_SETTINGS, CAMERAS_WINDOW }
 private enum class RightWindow { NONE, OBJECT, MODIFIERS, MATERIAL, LIGHT, LAYERS }
-private enum class MiniTool { NONE, SLICE, SHAPE_MOLD, MAKE_3D }
+private enum class MiniTool { NONE, MAKE_3D }
 
 private data class PbrPreset(
     val label: String,
@@ -140,7 +140,7 @@ fun ForgeStudioScreen(
     onBackHome: (Bitmap?) -> Unit,
     onRenameProject: (String) -> Unit,
     onSaveLocalNow: (Bitmap?) -> Unit,
-    onRequestExportObj: () -> Unit,
+    onRequestExportObj: (Int) -> Unit,
     onRequestBackupF3d: () -> Unit,
     onRequestSaveRenderPng: (Bitmap) -> Unit,
     onRequestImportFile: () -> Unit
@@ -241,6 +241,33 @@ fun ForgeStudioScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // 1B. Phase 1.13: Clean 90-degree L-shaped Camera Viewfinder Corner Brackets (empty center, touch passthrough!)
+        if (snapshot.activeCameraId >= 0) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val padX = size.width * 0.10f
+                val padY = size.height * 0.11f
+                val left = padX
+                val right = size.width - padX
+                val top = padY
+                val bottom = size.height - padY
+                val arm = minOf(size.width, size.height) * 0.085f
+                val strokeW = 2.5.dp.toPx()
+                val col = Color(0xD9FFFFFF)
+                // Top-Left 90 deg corner
+                drawLine(col, Offset(left, top), Offset(left + arm, top), strokeW, StrokeCap.Square)
+                drawLine(col, Offset(left, top), Offset(left, top + arm), strokeW, StrokeCap.Square)
+                // Top-Right 90 deg corner
+                drawLine(col, Offset(right, top), Offset(right - arm, top), strokeW, StrokeCap.Square)
+                drawLine(col, Offset(right, top), Offset(right, top + arm), strokeW, StrokeCap.Square)
+                // Bottom-Left 90 deg corner
+                drawLine(col, Offset(left, bottom), Offset(left + arm, bottom), strokeW, StrokeCap.Square)
+                drawLine(col, Offset(left, bottom), Offset(left, bottom - arm), strokeW, StrokeCap.Square)
+                // Bottom-Right 90 deg corner
+                drawLine(col, Offset(right, bottom), Offset(right - arm, bottom), strokeW, StrokeCap.Square)
+                drawLine(col, Offset(right, bottom), Offset(right, bottom - arm), strokeW, StrokeCap.Square)
+            }
+        }
 
         // 2. Top-Left Studio Bar (Home, Project, Object|Edit, Undo/Redo, +Add, Export, Render PNG)
         Row(
@@ -598,7 +625,7 @@ fun ForgeStudioScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 10.dp, top = if (hasSubPill) 88.dp else 56.dp, bottom = 58.dp)
+                .padding(start = 10.dp, top = if (hasSubPill) 94.dp else 56.dp, bottom = 58.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
                 .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
@@ -643,79 +670,34 @@ fun ForgeStudioScreen(
                         }
                     }
                 } else {
-                    // Dedicated Edit Mode Mesh Tools (7 real mesh operations, zero overlap with Modifiers!)
+                    // Phase 1.13 Clean Slate: Old Edit Mode tools cleared for Phase 1.14 mobile redesign.
+                    // Keep clean Transform controls (Select / Move / Rotate / Scale) with Vert/Edge/Face selection.
                     Column(
-                        modifier = Modifier
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        EditShelfButton(ForgeIconType.EXTRUDE, "Extrude") {
-                            NativeEngine.applyExtrude(0.35f)
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Extrude applied")
-                        }
-                        EditShelfButton(ForgeIconType.INSET, "Inset") {
-                            NativeEngine.applyInset(0.25f)
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Inset applied")
-                        }
-                        EditShelfButton(ForgeIconType.BEVEL, "Bevel") {
-                            NativeEngine.applyBevel(0.18f)
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Bevel applied")
-                        }
-                        EditShelfButton(ForgeIconType.LOOP_CUT, "Loop Cut") {
-                            NativeEngine.applyLoopCut()
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Loop Cut added")
-                        }
-                        EditShelfButton(ForgeIconType.SUBDIVIDE, "Subdivide") {
-                            val ok = NativeEngine.applySubdivide()
-                            viewportRef?.requestRender()
-                            refresh()
-                            if (ok) {
-                                showToast("Subdivided cleanly")
-                            } else {
-                                showToast("Max 12,000 tris limit — anti-lag cap!", warning = true)
+                        val editNavTools = listOf(
+                            0 to ForgeIconType.SELECT,
+                            1 to ForgeIconType.MOVE,
+                            2 to ForgeIconType.ROTATE,
+                            3 to ForgeIconType.SCALE
+                        )
+                        editNavTools.forEach { (id, ico) ->
+                            val active = activeTool == id
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                    .clickable {
+                                        activeTool = id
+                                        NativeEngine.setActiveTool(id)
+                                        viewportRef?.requestRender()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ForgeIcon(ico, if (active) Color.White else ForgeColors.TextSecondary, 18.dp)
                             }
-                        }
-                        EditShelfButton(ForgeIconType.SMOOTH, "Smooth") {
-                            NativeEngine.applySmoothMesh(0.38f)
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Mesh smoothed")
-                        }
-                        EditShelfButton(ForgeIconType.SLICE_SCISSORS, "Slice") {
-                            rightWindow = RightWindow.NONE
-                            activeMiniTool = if (activeMiniTool == MiniTool.SLICE) MiniTool.NONE else MiniTool.SLICE
-                        }
-                        EditShelfButton(ForgeIconType.ASSET_TRIANGLE, "Triang.") {
-                            val ok = NativeEngine.applyTriangulate()
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast(if (ok) "Mesh triangulated" else "Max 12k tris limit reached", !ok)
-                        }
-                        EditShelfButton(ForgeIconType.SHAPE_MOLD, "Shape") {
-                            rightWindow = RightWindow.NONE
-                            activeMiniTool = if (activeMiniTool == MiniTool.SHAPE_MOLD) MiniTool.NONE else MiniTool.SHAPE_MOLD
-                        }
-                        EditShelfButton(ForgeIconType.MERGE, "Weld") {
-                            NativeEngine.applyMergeWeld(0.06f)
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast("Nearby vertices welded")
-                        }
-                        EditShelfButton(ForgeIconType.TRASH, "Del Face") {
-                            val ok = NativeEngine.deleteSelectedFace()
-                            viewportRef?.requestRender()
-                            refresh()
-                            showToast(if (ok) "Selected face deleted" else "Cannot delete below 4 tris", !ok)
                         }
                     }
                 }
@@ -772,12 +754,12 @@ fun ForgeStudioScreen(
             exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 4 },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 62.dp)
+                .padding(top = 56.dp, bottom = 54.dp, end = 62.dp)
         ) {
             Column(
                 modifier = Modifier
                     .width(248.dp)
-                    .heightIn(max = 290.dp)
+                    .heightIn(max = 248.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(ForgeColors.PanelElevated.copy(alpha = 0.96f))
                     .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
@@ -1008,18 +990,17 @@ fun ForgeStudioScreen(
                         if (sel == null || sel.type != 0) {
                             Text("Select a 3D mesh to apply parametric modifiers.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
                         } else {
+                            val axisLabels = listOf("+X", "+Y", "+Z", "-X", "-Y", "-Z")
+                            val projectedArrayTris = sel.tris.toLong() * arrayCount.toLong()
+                            val projectedMirrorTris = sel.tris.toLong() * 2L
                             Column(
                                 modifier = Modifier.verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // 1. Mirror Modifier
+                                // 1. Mirror Modifier (6 Directions: +X/+Y/+Z & -X/-Y/-Z)
                                 ModifierCard(ForgeIconType.MIRROR, "Mirror") {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        listOf("X", "Y", "Z").forEachIndexed { idx, lbl ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        (0..2).forEach { idx ->
                                             val active = mirrorAxis == idx
                                             Box(
                                                 modifier = Modifier
@@ -1030,35 +1011,57 @@ fun ForgeStudioScreen(
                                                     .padding(vertical = 4.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                Text(axisLabels[idx], color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(ForgeColors.OrangeSoft)
-                                                .clickable {
-                                                    val ok = NativeEngine.applyMirrorModifier(mirrorAxis)
-                                                    viewportRef?.requestRender()
-                                                    refresh()
-                                                    val ax = listOf("X", "Y", "Z")[mirrorAxis]
-                                                    if (ok) showToast("Mirror $ax applied") else showToast("Poly limit reached (12k tris)", true)
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("Apply", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        (3..5).forEach { idx ->
+                                            val active = mirrorAxis == idx
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
+                                                    .clickable { mirrorAxis = idx }
+                                                    .padding(vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(axisLabels[idx], color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
                                         }
+                                    }
+                                    if (projectedMirrorTris > 15000L) {
+                                        Text(
+                                            "Warning: ~${projectedMirrorTris} tris may lag or crash your phone!",
+                                            color = Color(0xFFFFB020),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ForgeColors.OrangeSoft)
+                                            .clickable {
+                                                val ok = NativeEngine.applyMirrorModifier(mirrorAxis)
+                                                viewportRef?.requestRender()
+                                                refresh()
+                                                val ax = axisLabels.getOrElse(mirrorAxis) { "+X" }
+                                                if (ok) showToast("Mirror $ax applied") else showToast("Emergency 500k OOM guard reached!", true)
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Apply Mirror (${axisLabels.getOrElse(mirrorAxis) { "+X" }})", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
 
-                                // 2. Array Modifier
+                                // 2. Array Modifier (6 Directions + Unlimited Count + Lag/Crash Warning!)
                                 ModifierCard(ForgeIconType.ARRAY, "Array") {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        listOf("X", "Y", "Z").forEachIndexed { idx, lbl ->
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        (0..2).forEach { idx ->
                                             val active = arrayAxis == idx
                                             Box(
                                                 modifier = Modifier
@@ -1066,32 +1069,64 @@ fun ForgeStudioScreen(
                                                     .clip(RoundedCornerShape(6.dp))
                                                     .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
                                                     .clickable { arrayAxis = idx }
-                                                    .padding(vertical = 3.dp),
+                                                    .padding(vertical = 4.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                Text(axisLabels[idx], color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
-                                        Text("×$arrayCount", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Color(0xFF1B1D23))
-                                                .clickable { if (arrayCount > 2) arrayCount-- },
-                                            contentAlignment = Alignment.Center
-                                        ) { Text("-", color = ForgeColors.TextPrimary, fontSize = 11.sp) }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Color(0xFF1B1D23))
-                                                .clickable { if (arrayCount < 5) arrayCount++ },
-                                            contentAlignment = Alignment.Center
-                                        ) { Text("+", color = ForgeColors.TextPrimary, fontSize = 11.sp) }
                                     }
-                                    LabeledSlider("Gap", arrayOffset, 0.5f..3.0f, String.format(Locale.US, "%.1fm", arrayOffset)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        (3..5).forEach { idx ->
+                                            val active = arrayAxis == idx
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
+                                                    .clickable { arrayAxis = idx }
+                                                    .padding(vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(axisLabels[idx], color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Count: ×$arrayCount", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFF1B1D23))
+                                                    .clickable { if (arrayCount > 2) arrayCount-- },
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("-", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFF1B1D23))
+                                                    .clickable { arrayCount++ },
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("+", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                        }
+                                    }
+                                    LabeledSlider("Gap", arrayOffset, 0.2f..6.0f, String.format(Locale.US, "%.1fm", arrayOffset)) {
                                         arrayOffset = it
+                                    }
+                                    if (arrayCount > 8 || projectedArrayTris > 15000L) {
+                                        Text(
+                                            "Warning: ×$arrayCount (~$projectedArrayTris tris) — high count can lag or crash your phone!",
+                                            color = Color(0xFFFFB020),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
                                     }
                                     Box(
                                         modifier = Modifier
@@ -1102,18 +1137,19 @@ fun ForgeStudioScreen(
                                                 val ok = NativeEngine.applyArrayModifier(arrayAxis, arrayCount, arrayOffset)
                                                 viewportRef?.requestRender()
                                                 refresh()
-                                                if (ok) showToast("Array ×$arrayCount applied") else showToast("Poly limit reached (12k tris)", true)
+                                                val ax = axisLabels.getOrElse(arrayAxis) { "+X" }
+                                                if (ok) showToast("Array $ax ×$arrayCount applied") else showToast("Emergency 500k OOM guard reached!", true)
                                             }
                                             .padding(vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("Apply Array", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Apply Array (${axisLabels.getOrElse(arrayAxis) { "+X" }})", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
 
-                                // 3. Solidify Modifier
+                                // 3. Solidify Modifier (Positive or Negative thickness)
                                 ModifierCard(ForgeIconType.SOLIDIFY, "Solidify") {
-                                    LabeledSlider("Thick", solidifyThickness, 0.04f..0.45f, String.format(Locale.US, "%.2fm", solidifyThickness)) {
+                                    LabeledSlider("Thick", solidifyThickness, -1.0f..1.5f, String.format(Locale.US, "%.2fm", solidifyThickness)) {
                                         solidifyThickness = it
                                     }
                                     Box(
@@ -1125,12 +1161,12 @@ fun ForgeStudioScreen(
                                                 val ok = NativeEngine.applySolidifyModifier(solidifyThickness)
                                                 viewportRef?.requestRender()
                                                 refresh()
-                                                if (ok) showToast("Solidify shell added") else showToast("Poly limit reached (12k tris)", true)
+                                                if (ok) showToast("Solidify shell applied") else showToast("Solidify failed", true)
                                             }
                                             .padding(vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("Apply Solidify", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Apply Solidify", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
 
@@ -1158,7 +1194,8 @@ fun ForgeStudioScreen(
                                             if (sel.smoothShading) "Smooth: ON" else "Shade Smooth",
                                             color = if (sel.smoothShading) Color.White else ForgeColors.TextPrimary,
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
                                         )
                                     }
                                     Box(
@@ -1175,7 +1212,7 @@ fun ForgeStudioScreen(
                                             .padding(vertical = 7.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("Decimate", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Decimate", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
                             }
@@ -1601,121 +1638,6 @@ fun ForgeStudioScreen(
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 when (activeMiniTool) {
-                    MiniTool.SLICE -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Slab Cut / Slice", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 14.dp, Modifier.clickable { activeMiniTool = MiniTool.NONE })
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            listOf("X", "Y", "Z").forEachIndexed { idx, lbl ->
-                                Box(
-                                    modifier = Modifier
-                                        .forgePressable(active = sliceAxis == idx, corner = 6.dp) { sliceAxis = idx }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                ) {
-                                    Text(lbl, color = if (sliceAxis == idx) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            listOf(2, 3, 4).forEach { n ->
-                                Box(
-                                    modifier = Modifier
-                                        .forgePressable(active = sliceSlabs == n, corner = 6.dp) { sliceSlabs = n }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("${n}x", color = if (sliceSlabs == n) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .forgePressable(active = !sliceSplit, corner = 7.dp) { sliceSplit = false }
-                                    .padding(vertical = 5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Keep Joined", color = if (!sliceSplit) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .forgePressable(active = sliceSplit, corner = 7.dp) { sliceSplit = true }
-                                    .padding(vertical = 5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Split Parts", color = if (sliceSplit) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(ForgeColors.BlenderOrange)
-                                    .clickable {
-                                        val ok = NativeEngine.applySlabSlice(sliceAxis, sliceSlabs, sliceSplit)
-                                        viewportRef?.requestRender()
-                                        refresh()
-                                        activeMiniTool = MiniTool.NONE
-                                        showToast(if (ok) "Sliced into $sliceSlabs slabs!" else "Slice failed or 12k limit", !ok)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Apply", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    MiniTool.SHAPE_MOLD -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Shape Mold", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            ForgeIcon(ForgeIconType.CLOSE, ForgeColors.TextSecondary, 14.dp, Modifier.clickable { activeMiniTool = MiniTool.NONE })
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("Taper", "Bend", "Twist", "Round").forEachIndexed { idx, lbl ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .forgePressable(active = moldType == idx, corner = 6.dp) { moldType = idx }
-                                        .padding(vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(lbl, color = if (moldType == idx) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Slider(
-                                value = moldAmount,
-                                onValueChange = { moldAmount = it },
-                                valueRange = -1.0f..1.0f,
-                                modifier = Modifier.weight(1f).height(24.dp),
-                                colors = SliderDefaults.colors(thumbColor = ForgeColors.BlenderOrange, activeTrackColor = ForgeColors.BlenderOrange)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(ForgeColors.BlenderOrange)
-                                    .clickable {
-                                        val ok = NativeEngine.applyShapeMold(moldType, moldAmount)
-                                        viewportRef?.requestRender()
-                                        refresh()
-                                        showToast(if (ok) "Shape Mold applied!" else "Adjust slider > 0", !ok)
-                                    }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp)
-                            ) {
-                                Text("Apply", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
                     MiniTool.MAKE_3D -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1799,6 +1721,8 @@ fun ForgeStudioScreen(
             ) {
                 listOf(
                     0 to ForgeIconType.WIREFRAME,
+                    4 to ForgeIconType.SOLID_QUAD_WIRE,
+                    5 to ForgeIconType.SOLID_TRI_WIRE,
                     1 to ForgeIconType.SOLID,
                     2 to ForgeIconType.SHADED,
                     3 to ForgeIconType.MATCAP
@@ -1806,7 +1730,7 @@ fun ForgeStudioScreen(
                     val active = shadingMode == id
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (active) ForgeColors.OrangeSoft else Color.Transparent)
                             .clickable {
@@ -1988,9 +1912,9 @@ fun ForgeStudioScreen(
                                 activePopup = ActivePopup.NONE
                                 onRequestBackupF3d()
                             },
-                            onExportObj = {
+                            onExportObj = { upAxis ->
                                 activePopup = ActivePopup.NONE
-                                onRequestExportObj()
+                                onRequestExportObj(upAxis)
                             },
                             onRenderPng = {
                                 activePopup = ActivePopup.NONE
@@ -2393,10 +2317,11 @@ private fun ProjectSettingsModal(
     onRename: (String) -> Unit,
     onSaveNow: () -> Unit,
     onBackupF3d: () -> Unit,
-    onExportObj: () -> Unit,
+    onExportObj: (Int) -> Unit,
     onRenderPng: () -> Unit
 ) {
     var nameText by remember(projectName) { mutableStateOf(projectName) }
+    var exportUpAxis by remember { mutableStateOf(2) } // 0=X-Up, 1=Y-Up (Godot/Unity), 2=Z-Up (Blender/Forge3D default)
 
     Column(
         modifier = Modifier
@@ -2446,7 +2371,32 @@ private fun ProjectSettingsModal(
         SettingsActionRow(ForgeIconType.SAVE, "Save Scene & Thumbnail Now", ForgeColors.TextPrimary, onSaveNow)
         SettingsActionRow(ForgeIconType.RENDER_IMAGE, "Render Clean Studio PNG", ForgeColors.BlenderOrange, onRenderPng)
         SettingsActionRow(ForgeIconType.SHIELD_CHECK, "Backup Project (.F3D)", ForgeColors.AxisGreen, onBackupF3d)
-        SettingsActionRow(ForgeIconType.EXPORT, "Export 3D Model (.OBJ)", ForgeColors.TextPrimary, onExportObj)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Up Axis:", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            listOf(
+                0 to "X-Up",
+                1 to "Y-Up (Godot)",
+                2 to "Z-Up (Blender)"
+            ).forEach { (axId, lbl) ->
+                val active = exportUpAxis == axId
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) ForgeColors.BlenderOrange else Color(0xFF1B1D23))
+                        .clickable { exportUpAxis = axId }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, color = if (active) Color.White else ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        SettingsActionRow(ForgeIconType.EXPORT, "Export 3D Model (.OBJ)", ForgeColors.TextPrimary) { onExportObj(exportUpAxis) }
     }
 }
 

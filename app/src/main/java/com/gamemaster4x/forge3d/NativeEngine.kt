@@ -94,18 +94,7 @@ object NativeEngine {
     external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
     external fun setCameraFov(id: Int, fov: Float)
 
-    // Edit Mode Mesh Tools (Distinct from Modifiers)
-    external fun applyExtrude(distance: Float)
-    external fun applyInset(factor: Float)
-    external fun applySubdivide(): Boolean
-    external fun applyBevel(amount: Float)
-    external fun applyLoopCut()
-    external fun applySmoothMesh(factor: Float)
-    external fun applyMergeWeld(threshold: Float)
-    external fun deleteSelectedFace(): Boolean
-    external fun applyTriangulate(): Boolean
-    external fun applySlabSlice(axis: Int, slabs: Int, splitParts: Boolean): Boolean
-    external fun applyShapeMold(moldType: Int, amount: Float): Boolean
+    // Object Mode Join (Old Edit Mode tools cleanly cleared for Phase 1.14 redesign)
     external fun joinObjects(ids: IntArray): Boolean
 
     // Phase 1.12: 2D Graph Sheet Trace-to-3D Controls
@@ -134,7 +123,7 @@ object NativeEngine {
     external fun redo(): Boolean
 
     external fun getSceneStateJson(): String
-    external fun exportOBJ(): String
+    external fun exportOBJ(upAxis: Int): String
     external fun exportF3D(): String
 
     fun fetchSnapshot(): SceneSnapshot {
