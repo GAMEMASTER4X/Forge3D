@@ -333,7 +333,7 @@ fun ForgeStudioScreen(
                     .background(ForgeColors.BlenderOrange)
                     .blockViewportTouch()
                     .clickable {
-                        NativeEngine.nativeSetActiveCameraView(-1)
+                        NativeEngine.setActiveCameraView(-1)
                         showCameraLensPopover = false
                         refresh()
                         viewportRef?.requestRender()
@@ -405,7 +405,7 @@ fun ForgeStudioScreen(
                     Slider(
                         value = activeCam.cameraFov.coerceIn(20f, 95f),
                         onValueChange = { fov ->
-                            NativeEngine.nativeSetCameraFov(activeCam.id, fov)
+                            NativeEngine.setCameraFov(activeCam.id, fov)
                             refresh()
                             viewportRef?.requestRender()
                         },
@@ -458,7 +458,7 @@ fun ForgeStudioScreen(
                     .clip(RoundedCornerShape(12.dp))
                     .background(ForgeColors.BlenderOrange)
                     .blockViewportTouch()
-                    .clickable { triggerCleanRender() }
+                    .clickable { triggerCleanRenderPng() }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
