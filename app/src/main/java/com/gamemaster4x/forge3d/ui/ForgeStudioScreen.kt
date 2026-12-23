@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -226,6 +227,10 @@ fun ForgeStudioScreen(
     }
 
     val sel = snapshot.selectedObject
+    val inCameraView = snapshot.activeCameraId > 0
+    var cameraAspectIdx by remember { mutableIntStateOf(0) } // 0=16:9, 1=9:16, 2=1:1, 3=4:3
+    var cameraShowGrid by remember { mutableStateOf(false) }
+    var showCameraLensPopover by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF18191D))) {
         // 1. Live OpenGL ES 3.0 3D Viewport
@@ -243,33 +248,259 @@ fun ForgeStudioScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 1B. Phase 1.13: Clean 90-degree L-shaped Camera Viewfinder Corner Brackets (empty center, touch passthrough!)
-        if (snapshot.activeCameraId >= 0) {
+        // 1B. Phase 1.13.1: Blender-Style Clean Passepartout Camera View (Dark matte outside exact capture frame, 0 modeling clutter!)
+        if (inCameraView) {
+            val aspectRatio = when (cameraAspectIdx) {
+                1 -> 9f / 16f
+                2 -> 1f
+                3 -> 4f / 3f
+                else -> 16f / 9f
+            }
+            val ratioLabel = when (cameraAspectIdx) {
+                1 -> "9:16"
+                2 -> "1:1"
+                3 -> "4:3"
+                else -> "16:9"
+            }
+            val activeCam = snapshot.activeCamera
+
+            // Exact Passepartout Dark Matte Mask + Crisp Capture Border + Optional 3x3 Rule of Thirds Grid (touch passthrough!)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val padX = size.width * 0.10f
-                val padY = size.height * 0.11f
-                val left = padX
-                val right = size.width - padX
-                val top = padY
-                val bottom = size.height - padY
-                val arm = minOf(size.width, size.height) * 0.085f
-                val strokeW = 2.5.dp.toPx()
-                val col = Color(0xD9FFFFFF)
-                // Top-Left 90 deg corner
-                drawLine(col, Offset(left, top), Offset(left + arm, top), strokeW, StrokeCap.Square)
-                drawLine(col, Offset(left, top), Offset(left, top + arm), strokeW, StrokeCap.Square)
-                // Top-Right 90 deg corner
-                drawLine(col, Offset(right, top), Offset(right - arm, top), strokeW, StrokeCap.Square)
-                drawLine(col, Offset(right, top), Offset(right, top + arm), strokeW, StrokeCap.Square)
-                // Bottom-Left 90 deg corner
-                drawLine(col, Offset(left, bottom), Offset(left + arm, bottom), strokeW, StrokeCap.Square)
-                drawLine(col, Offset(left, bottom), Offset(left, bottom - arm), strokeW, StrokeCap.Square)
-                // Bottom-Right 90 deg corner
-                drawLine(col, Offset(right, bottom), Offset(right - arm, bottom), strokeW, StrokeCap.Square)
-                drawLine(col, Offset(right, bottom), Offset(right, bottom - arm), strokeW, StrokeCap.Square)
+                val safeTop = 52.dp.toPx()
+                val safeBottom = 58.dp.toPx()
+                val safeSide = 22.dp.toPx()
+                val availW = (size.width - safeSide * 2f).coerceAtLeast(60f)
+                val availH = (size.height - safeTop - safeBottom).coerceAtLeast(60f)
+                val frameW: Float
+                val frameH: Float
+                if (availW / availH > aspectRatio) {
+                    frameH = availH
+                    frameW = frameH * aspectRatio
+                } else {
+                    frameW = availW
+                    frameH = frameW / aspectRatio
+                }
+                val left = (size.width - frameW) / 2f
+                val top = safeTop + (availH - frameH) / 2f
+                val right = left + frameW
+                val bottom = top + frameH
+                val matte = Color.Black.copy(alpha = 0.88f)
+
+                // 4 Outer Passepartout Matte Strips (hides everything outside camera capture!)
+                drawRect(matte, Offset(0f, 0f), Size(size.width, top))
+                drawRect(matte, Offset(0f, bottom), Size(size.width, (size.height - bottom).coerceAtLeast(0f)))
+                drawRect(matte, Offset(0f, top), Size(left.coerceAtLeast(0f), frameH))
+                drawRect(matte, Offset(right, top), Size((size.width - right).coerceAtLeast(0f), frameH))
+
+                // Subtle 3x3 Rule of Thirds Composition Grid inside capture frame
+                if (cameraShowGrid) {
+                    val gridCol = Color(0x4DFFFFFF)
+                    val gStroke = 1.dp.toPx()
+                    val thirdW = frameW / 3f
+                    val thirdH = frameH / 3f
+                    drawLine(gridCol, Offset(left + thirdW, top), Offset(left + thirdW, bottom), gStroke)
+                    drawLine(gridCol, Offset(left + thirdW * 2f, top), Offset(left + thirdW * 2f, bottom), gStroke)
+                    drawLine(gridCol, Offset(left, top + thirdH), Offset(right, top + thirdH), gStroke)
+                    drawLine(gridCol, Offset(left, top + thirdH * 2f), Offset(right, top + thirdH * 2f), gStroke)
+                }
+
+                // Crisp thin capture frame outline + 90-degree corner ticks
+                drawRect(
+                    color = Color(0x88FFFFFF),
+                    topLeft = Offset(left, top),
+                    size = Size(frameW, frameH),
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+                val arm = minOf(frameW, frameH) * 0.08f
+                val tickW = 2.4.dp.toPx()
+                val tickCol = Color(0xF2FF9433)
+                drawLine(tickCol, Offset(left, top), Offset(left + arm, top), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(left, top), Offset(left, top + arm), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(right, top), Offset(right - arm, top), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(right, top), Offset(right, top + arm), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(left, bottom), Offset(left + arm, bottom), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(left, bottom), Offset(left, bottom - arm), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(right, bottom), Offset(right - arm, bottom), tickW, StrokeCap.Square)
+                drawLine(tickCol, Offset(right, bottom), Offset(right, bottom - arm), tickW, StrokeCap.Square)
+            }
+
+            // Camera Control 1 (Top-Left): 1-Tap Exit Camera View
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 12.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForgeColors.BlenderOrange)
+                    .blockViewportTouch()
+                    .clickable {
+                        NativeEngine.nativeSetActiveCameraView(-1)
+                        showCameraLensPopover = false
+                        refresh()
+                        viewportRef?.requestRender()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ForgeIcon(ForgeIconType.CAMERA_VIEW, Color.White, 15.dp)
+                Text(
+                    "Exit Camera",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Camera Control 2 (Top-Right): Compact Lens / Ratio / Grid Settings Pill
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 12.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (showCameraLensPopover) Color(0xEE2B2E38) else ForgeColors.PanelDark.copy(alpha = 0.92f))
+                    .border(1.dp, if (showCameraLensPopover) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                    .blockViewportTouch()
+                    .clickable { showCameraLensPopover = !showCameraLensPopover }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ForgeIcon(ForgeIconType.SCENE_CAMERA, ForgeColors.BlenderOrange, 15.dp)
+                Text(
+                    "FOV ${(activeCam?.cameraFov ?: 48f).toInt()}° · $ratioLabel",
+                    color = ForgeColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Floating Compact Camera Lens Popover
+            if (showCameraLensPopover && activeCam != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 12.dp, top = 48.dp)
+                        .width(220.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ForgeColors.PanelDark.copy(alpha = 0.96f))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
+                        .blockViewportTouch()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Camera Lens (FOV)", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("${activeCam.cameraFov.toInt()}°", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = activeCam.cameraFov.coerceIn(20f, 95f),
+                        onValueChange = { fov ->
+                            NativeEngine.nativeSetCameraFov(activeCam.id, fov)
+                            refresh()
+                            viewportRef?.requestRender()
+                        },
+                        valueRange = 20f..95f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ForgeColors.BlenderOrange,
+                            activeTrackColor = ForgeColors.BlenderOrange
+                        ),
+                        modifier = Modifier.height(26.dp)
+                    )
+                    Text("Frame Ratio", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("16:9", "9:16", "1:1", "4:3").forEachIndexed { idx, lbl ->
+                            val selR = (cameraAspectIdx == idx)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (selR) ForgeColors.BlenderOrange else Color(0xFF22252D))
+                                    .clickable { cameraAspectIdx = idx }
+                                    .padding(vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, color = if (selR) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (cameraShowGrid) Color(0x33FF8C2E) else Color(0xFF22252D))
+                            .border(1.dp, if (cameraShowGrid) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                            .clickable { cameraShowGrid = !cameraShowGrid }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("3×3 Composition Grid", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        Text(if (cameraShowGrid) "ON" else "OFF", color = if (cameraShowGrid) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Camera Control 3 (Bottom-Right): Clean Render / Capture Photo Button
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ForgeColors.BlenderOrange)
+                    .blockViewportTouch()
+                    .clickable { triggerCleanRender() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ForgeIcon(ForgeIconType.RENDER_IMAGE, Color.White, 15.dp)
+                Text(
+                    "Capture Photo",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
+        // 1C. Phase 1.13.1: Blender-Style Live Transform Readout Pill while dragging Move / Rotate / Scale / Free Move
+        if (!inCameraView && snapshot.dragLabel.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xEE181A20))
+                    .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = snapshot.dragLabel,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // All Modeling Bars, Shelves & Drawers stay hidden inside Clean Camera View!
+        if (!inCameraView) {
         // 2. Top-Left Studio Bar (Home, Project, Object|Edit, Undo/Redo, +Add, Export, Render PNG)
         Row(
             modifier = Modifier
@@ -1703,6 +1934,8 @@ fun ForgeStudioScreen(
             }
         }
 
+        }
+
         // 7. Bottom-Left Shading + Camera Bar (Sleek & Uncluttered!)
         Row(
             modifier = Modifier
@@ -1816,7 +2049,7 @@ fun ForgeStudioScreen(
                     AxisValueChip("Y", vy, suffix, ForgeColors.AxisGreen, snapshot.activeAxis == 1)
                     AxisValueChip("Z", vz, suffix, ForgeColors.AxisBlue, snapshot.activeAxis == 2)
                 }
-            } else {
+            } else if (!inCameraView) {
                 // Phase 1.10 Animation-Ready Collapsed Timeline Dock Handle (Phase 2 Animation!)
                 Row(
                     modifier = Modifier
@@ -1839,17 +2072,19 @@ fun ForgeStudioScreen(
             }
         }
 
-        // 9. Bottom-Right Live Viewport Telemetry
-        val highPoly = snapshot.totalTris >= 10000
-        Text(
-            text = "Z-Up | ${if (isOrtho) "Ortho" else "Persp"} | Tris: ${snapshot.totalTris}",
-            color = if (highPoly) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 12.dp)
-        )
+        // 9. Bottom-Right Live Viewport Telemetry (hidden inside Clean Camera View)
+        if (!inCameraView) {
+            val highPoly = snapshot.totalTris >= 10000
+            Text(
+                text = "Z-Up | ${if (isOrtho) "Ortho" else "Persp"} | Tris: ${snapshot.totalTris}",
+                color = if (highPoly) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 12.dp)
+            )
+        }
 
         // 10. Animated Popups (Add Asset Library, Project Settings, Cameras)
         AnimatedVisibility(

@@ -38,6 +38,7 @@ data class SceneSnapshot(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val traceDrawMode: Boolean = false,
+    val dragLabel: String = "",
     val objects: List<SceneObjectInfo> = emptyList()
 ) {
     val selectedObject: SceneObjectInfo? get() = objects.firstOrNull { it.id == selectedId }
@@ -180,6 +181,7 @@ object NativeEngine {
                 canUndo = root.getBoolean("canUndo"),
                 canRedo = root.getBoolean("canRedo"),
                 traceDrawMode = root.optBoolean("traceDrawMode", false),
+                dragLabel = root.optString("dragLabel", ""),
                 objects = list
             )
         } catch (_: Throwable) {

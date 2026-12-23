@@ -126,6 +126,7 @@ private:
     Vec3 dragStartRot_{0.0f, 0.0f, 0.0f};
     Vec3 dragStartScl_{1.0f, 1.0f, 1.0f};
     float dragAxisSign_ = 1.0f;
+    std::string liveTransformText_;
 
     // Scene data
     std::vector<SceneObject> objects_;
