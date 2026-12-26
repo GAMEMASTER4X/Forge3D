@@ -75,6 +75,10 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSelectedCol
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSelectedMaterial(JNIEnv*, jobject, jfloat roughness, jfloat metallic, jfloat emission, jfloat alpha) {
     engine().setSelectedMaterial(roughness, metallic, emission, alpha);
 }
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setSelectedProcTexture(JNIEnv*, jobject, jint texType) {
+    engine().setSelectedProcTexture(texType);
+}
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setObjectLightProps(JNIEnv*, jobject, jint id, jint lightType, jfloat intensity, jfloat r, jfloat g, jfloat b) {
     engine().setObjectLightProps(id, lightType, intensity, r, g, b);
 }

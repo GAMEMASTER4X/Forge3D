@@ -76,7 +76,6 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.SHARE -> Lucide.Share
     ForgeIconType.IMAGE_REF -> Lucide.Image
     ForgeIconType.RENDER_IMAGE -> Lucide.Aperture
-    ForgeIconType.FOCUS_TARGET -> Lucide.Crosshair
     ForgeIconType.ASSET_CAR -> Lucide.Car
     ForgeIconType.ASSET_TREE -> Lucide.TreePine
     ForgeIconType.ASSET_HOUSE -> Lucide.House
@@ -348,6 +347,72 @@ fun ForgeIcon(
                     lineTo(w * 0.86f, h * 0.36f)
                 }
                 drawPath(p, tint, style = stroke)
+            }
+            ForgeIconType.FOCUS_TARGET -> {
+                // Phase 1.13.2 Approved Camera Reset Icon: White camera inside two circular curved reset arrows
+                val arcStroke = Stroke(width = s * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val ringInset = w * 0.11f
+                val ringSize = Size(w * 0.78f, h * 0.78f)
+                // Top circular reset arc (left -> top -> right)
+                drawArc(
+                    color = tint,
+                    startAngle = -155f,
+                    sweepAngle = 122f,
+                    useCenter = false,
+                    topLeft = Offset(ringInset, ringInset),
+                    size = ringSize,
+                    style = arcStroke
+                )
+                // Top-right clockwise arrowhead
+                val topArrow = Path().apply {
+                    moveTo(w * 0.85f, h * 0.30f)
+                    lineTo(w * 0.72f, h * 0.27f)
+                    lineTo(w * 0.81f, h * 0.16f)
+                    close()
+                }
+                drawPath(topArrow, tint)
+                // Bottom circular reset arc (right -> bottom -> left)
+                drawArc(
+                    color = tint,
+                    startAngle = 25f,
+                    sweepAngle = 122f,
+                    useCenter = false,
+                    topLeft = Offset(ringInset, ringInset),
+                    size = ringSize,
+                    style = arcStroke
+                )
+                // Bottom-left clockwise arrowhead
+                val botArrow = Path().apply {
+                    moveTo(w * 0.15f, h * 0.70f)
+                    lineTo(w * 0.28f, h * 0.73f)
+                    lineTo(w * 0.19f, h * 0.84f)
+                    close()
+                }
+                drawPath(botArrow, tint)
+                // Minimalist camera silhouette in center
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.41f, h * 0.34f),
+                    size = Size(w * 0.18f, h * 0.09f),
+                    cornerRadius = CornerRadius(w * 0.03f)
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.30f, h * 0.40f),
+                    size = Size(w * 0.40f, h * 0.26f),
+                    cornerRadius = CornerRadius(w * 0.06f)
+                )
+                // Inner lens cutout + bright center dot
+                drawCircle(
+                    color = Color(0xFF1A1C22),
+                    radius = w * 0.095f,
+                    center = Offset(w * 0.50f, h * 0.53f)
+                )
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.042f,
+                    center = Offset(w * 0.50f, h * 0.53f)
+                )
             }
             ForgeIconType.PERSP_ORTHO -> {
                 val p = Path().apply {

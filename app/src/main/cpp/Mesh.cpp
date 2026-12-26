@@ -750,6 +750,7 @@ bool joinMeshes(const std::vector<const SceneObject*>& sources, int newId, const
     outObj.metallic = primary->metallic;
     outObj.emission = primary->emission;
     outObj.alpha = primary->alpha;
+    outObj.procTexture = primary->procTexture;
     outObj.smoothShading = primary->smoothShading;
     outObj.vertices = std::move(worldV);
     outObj.indices = std::move(worldI);
@@ -1232,6 +1233,7 @@ std::string exportSceneToF3D(const std::vector<SceneObject>& objects) {
            << ",\"metal\":" << o.metallic
            << ",\"emit\":" << o.emission
            << ",\"alpha\":" << o.alpha
+           << ",\"ptex\":" << o.procTexture
            << ",\"ltype\":" << o.lightType
            << ",\"lint\":" << o.lightIntensity
            << ",\"fov\":" << o.cameraFov
@@ -1443,6 +1445,7 @@ bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& o
         obj.metallic = std::clamp(parseOptFloat(chunk, "\"metal\":", 0.05f), 0.0f, 1.0f);
         obj.emission = std::clamp(parseOptFloat(chunk, "\"emit\":", 0.0f), 0.0f, 2.0f);
         obj.alpha = std::clamp(parseOptFloat(chunk, "\"alpha\":", 1.0f), 0.1f, 1.0f);
+        obj.procTexture = std::clamp(parseOptInt(chunk, "\"ptex\":", 0), 0, 3);
         obj.lightType = std::clamp(parseOptInt(chunk, "\"ltype\":", 2), 0, 2);
         obj.lightIntensity = std::clamp(parseOptFloat(chunk, "\"lint\":", 1.4f), 0.0f, 4.0f);
         obj.cameraFov = std::clamp(parseOptFloat(chunk, "\"fov\":", 48.0f), 20.0f, 100.0f);

@@ -59,6 +59,7 @@ struct SceneObject {
     float metallic = 0.05f;      // 0.0..1.0
     float emission = 0.0f;       // 0.0..2.0
     float alpha = 1.0f;          // 0.1..1.0
+    int procTexture = 0;         // 0=None, 1=Checker, 2=Grid, 3=Noise
     bool smoothShading = false;  // Flat vs Smooth vertex normals
     int lightType = 0;           // 0=Point (default, no cone), 1=Sun, 2=Spot
     float lightIntensity = 1.2f; // 0.0..4.0

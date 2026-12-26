@@ -31,6 +31,7 @@ class ForgeViewport(
     private var moved = false
     private var multiTouch = false
     private var lockedAxis = -1
+    private var lastOrbitSyncNs = 0L
 
     @Volatile
     private var surfaceW = 0
@@ -151,7 +152,15 @@ class ForgeViewport(
                     if (hypot(event.x - downX, event.y - downY) > 10f) moved = true
                     if (moved) {
                         NativeEngine.onTouchDrag(dx, dy)
-                        if (lockedAxis != -1) onSceneMutated()
+                        if (lockedAxis != -1) {
+                            onSceneMutated()
+                        } else {
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastOrbitSyncNs > 28_000_000L) {
+                                lastOrbitSyncNs = nowNs
+                                onSceneMutated()
+                            }
+                        }
                     }
                     prevX = event.x
                     prevY = event.y

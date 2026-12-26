@@ -15,6 +15,7 @@ data class SceneObjectInfo(
     val metallic: Float = 0.05f,
     val emission: Float = 0.0f,
     val alpha: Float = 1.0f,
+    val procTexture: Int = 0,
     val smoothShading: Boolean = false,
     val lightType: Int = 0,
     val lightIntensity: Float = 1.4f,
@@ -39,6 +40,8 @@ data class SceneSnapshot(
     val canRedo: Boolean = false,
     val traceDrawMode: Boolean = false,
     val dragLabel: String = "",
+    val camYaw: Float = -52f,
+    val camPitch: Float = 28f,
     val objects: List<SceneObjectInfo> = emptyList()
 ) {
     val selectedObject: SceneObjectInfo? get() = objects.firstOrNull { it.id == selectedId }
@@ -91,6 +94,7 @@ object NativeEngine {
     )
     external fun setSelectedColor(r: Float, g: Float, b: Float)
     external fun setSelectedMaterial(roughness: Float, metallic: Float, emission: Float, alpha: Float)
+    external fun setSelectedProcTexture(texType: Int)
     external fun setSmoothShading(smooth: Boolean)
     external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
     external fun setCameraFov(id: Int, fov: Float)
@@ -156,6 +160,7 @@ object NativeEngine {
                             metallic = o.optDouble("metal", 0.05).toFloat(),
                             emission = o.optDouble("emit", 0.0).toFloat(),
                             alpha = o.optDouble("alpha", 1.0).toFloat(),
+                            procTexture = o.optInt("ptex", 0),
                             smoothShading = o.optBoolean("smooth", false),
                             lightType = o.optInt("ltype", 0),
                             lightIntensity = o.optDouble("lint", 1.4).toFloat(),
@@ -182,6 +187,8 @@ object NativeEngine {
                 canRedo = root.getBoolean("canRedo"),
                 traceDrawMode = root.optBoolean("traceDrawMode", false),
                 dragLabel = root.optString("dragLabel", ""),
+                camYaw = root.optDouble("camYaw", -52.0).toFloat(),
+                camPitch = root.optDouble("camPitch", 28.0).toFloat(),
                 objects = list
             )
         } catch (_: Throwable) {

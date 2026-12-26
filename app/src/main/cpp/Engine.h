@@ -54,6 +54,7 @@ public:
     void setTransform(float px, float py, float pz, float rx, float ry, float rz, float sx, float sy, float sz);
     void setSelectedColor(float r, float g, float b);
     void setSelectedMaterial(float roughness, float metallic, float emission, float alpha);
+    void setSelectedProcTexture(int texType);
     void setSmoothShading(bool smooth);
     void setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b);
     void setCameraFov(int id, float fov);
@@ -127,6 +128,12 @@ private:
     Vec3 dragStartScl_{1.0f, 1.0f, 1.0f};
     float dragAxisSign_ = 1.0f;
     std::string liveTransformText_;
+    float dragCurNormX_ = 0.0f;
+    float dragCurNormY_ = 0.0f;
+    float dragPrevAngle_ = 0.0f;
+    float rotStartAngle_ = 0.0f;
+    float rotSign_ = 1.0f;
+    float rotAppliedDeg_ = 0.0f;
 
     // Scene data
     std::vector<SceneObject> objects_;
