@@ -249,10 +249,10 @@ void main() {
         alpha = max(alpha, yAxis * 0.92);
     }
 
-    // Phase 1.13.4: Wide target-centered horizon fade (zero dark void on zoom-in & never vanishes up close!)
+    // Phase 1.13.4-fix1: Strict invariant fadeEnd(12x) < uGridExtent(20x) < farP(25x) — zero hard cut or blackout!
     float fadeRef = max(dCam, 4.5);
     float radialDist = length(p - uCamPos.xy);
-    float fade = 1.0 - smoothstep(fadeRef * 3.5, fadeRef * 14.0, radialDist);
+    float fade = 1.0 - smoothstep(fadeRef * 3.0, fadeRef * 12.0, radialDist);
     alpha *= fade;
     if (alpha < 0.015) discard;
     FragColor = vec4(col, alpha);
@@ -600,13 +600,13 @@ Mat4 ForgeEngine::getViewProj() const {
     if (isOrtho_) {
         float halfH = distance_ * std::tan(deg2rad(22.5f));
         float halfW = halfH * aspect;
-        float zExt = std::max(150.0f, distance_ * 15.0f);
+        float zExt = std::max(400.0f, distance_ * 25.0f);
         proj = Mat4::ortho(-halfW, halfW, -halfH, halfH, -zExt, zExt);
     } else {
         float nearP = (distance_ < 1.5f)
             ? std::max(0.015f, distance_ * 0.012f)
             : std::max(0.05f, distance_ * 0.015f);
-        float farP  = std::max(250.0f, distance_ * 14.0f);
+        float farP  = std::max(400.0f, distance_ * 25.0f);
         proj = Mat4::perspective(45.0f, aspect, nearP, farP);
     }
     Vec3 eye = getCameraPosition();
@@ -745,7 +745,7 @@ void ForgeEngine::drawGridAndAxes(const Mat4& vp) {
     glDisable(GL_CULL_FACE);
     Vec3 camPos = getCameraPosition();
     float camDist = std::max(distance_, 0.25f);
-    float extent = std::clamp(std::max(120.0f, camDist * 18.0f), 120.0f, 2500000.0f);
+    float extent = std::max(120.0f, camDist * 20.0f);
     glUseProgram(gridProgram_);
     glUniformMatrix4fv(glGetUniformLocation(gridProgram_, "uVP"), 1, GL_FALSE, vp.m);
     glUniform3f(glGetUniformLocation(gridProgram_, "uCamPos"), camPos.x, camPos.y, camPos.z);
@@ -1417,15 +1417,15 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
         float coneL = s * 0.155f;
         const int arcSegs = 20;
 
-        // Exact right-handed basis (u, v) for each rotation axis so u x v = +axis
-        const Vec3 axisU[3] = {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
-        const Vec3 axisV[3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
-        // Phase 1.13.4: Discrete octant side-flipping (+X/-X, +Y/-Y, +Z/-Z) — NEVER slides while orbiting,
+        // Phase 1.13.4-fix1: Red arrow over Red X-axis side (XZ plane), Green arrow over Green Y-axis side (YZ plane), Blue at bottom (XY plane)
+        const Vec3 axisU[3] = {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}};
+        const Vec3 axisV[3] = {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
+        // Discrete octant side-flipping (+X/-X, +Y/-Y, +Z/-Z) — NEVER slides while orbiting,
         // and cleanly flips to the camera-facing quadrant so arrows are NEVER buried behind the cube!
         const float octMidA[3] = {
-            std::atan2(sz, sy), // Red X (YZ plane: u=+Y, v=+Z)
-            std::atan2(sx, sz), // Green Y (XZ plane: u=+Z, v=+X)
-            std::atan2(sy, sx)  // Blue Z (XY plane: u=+X, v=+Y)
+            std::atan2(sx, sz), // Red X (XZ plane: u=+Z, v=+X, sits on Red X-axis side)
+            std::atan2(sz, sy), // Green Y (YZ plane: u=+Y, v=+Z, sits on Green Y-axis side)
+            std::atan2(sy, sx)  // Blue Z (XY plane: u=+X, v=+Y, sits at bottom)
         };
         const Vec3 axisCol[3] = {colX, colY, colZ};
 
@@ -1497,9 +1497,9 @@ void ForgeEngine::drawGizmo(const Vec3& o, const Mat4& vp) {
             }
         };
 
-        // Phase 1.13.4: Auto-hide Rotate arc ONLY when completely edge-on (<0.12) where it collapses into a flat unusable line
-        bool showRotX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.12f);
-        bool showRotY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.12f);
+        // Phase 1.13.4-fix1: Auto-hide Rotate arc ONLY when its visual plane is completely edge-on (<0.12)
+        bool showRotX = (activeAxis_ == 0) || (activeAxis_ == -1 && std::abs(camDir.y) >= 0.12f);
+        bool showRotY = (activeAxis_ == 1) || (activeAxis_ == -1 && std::abs(camDir.x) >= 0.12f);
         bool showRotZ = (activeAxis_ == 2) || (activeAxis_ == -1 && std::abs(camDir.z) >= 0.12f);
 
         if (showRotX) buildAxisRotateArc(0, vx, activeAxis_ == 0);
@@ -1592,16 +1592,16 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
         }
     } else if (activeTool_ == 2) {
         float rad = s * 1.12f;
-        const Vec3 axisU[3] = {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
-        const Vec3 axisV[3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+        const Vec3 axisU[3] = {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}};
+        const Vec3 axisV[3] = {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
         const float octMidA[3] = {
-            std::atan2(sz, sy),
             std::atan2(sx, sz),
+            std::atan2(sz, sy),
             std::atan2(sy, sx)
         };
         bool rotHidden[3] = {
-            std::abs(camDir.x) < 0.12f,
             std::abs(camDir.y) < 0.12f,
+            std::abs(camDir.x) < 0.12f,
             std::abs(camDir.z) < 0.12f
         };
         const int segs = 20;
@@ -1636,9 +1636,10 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
         if (activeTool_ == 2 && hit >= 0 && hit <= 2) {
             Vec3 spO = projectToScreen(o, vp);
             dragPrevAngle_ = std::atan2((normY - spO.y) * float(height_), (normX - spO.x) * float(width_));
-            Vec3 axisVec = (hit == 0) ? Vec3(1, 0, 0) : (hit == 1 ? Vec3(0, 1, 0) : Vec3(0, 0, 1));
+            // Plane normal matches (axisU x axisV): Red(XZ)->+Y, Green(YZ)->+X, Blue(XY)->+Z
+            Vec3 planeNormal = (hit == 0) ? Vec3(0, 1, 0) : (hit == 1 ? Vec3(1, 0, 0) : Vec3(0, 0, 1));
             // Screen Y points down, so counter-clockwise on screen corresponds to -delta in atan2
-            rotSign_ = (dot(camDir, axisVec) >= 0.0f) ? -1.0f : 1.0f;
+            rotSign_ = (dot(camDir, planeNormal) >= 0.0f) ? -1.0f : 1.0f;
         }
     }
     return activeAxis_;
