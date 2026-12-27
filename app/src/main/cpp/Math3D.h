@@ -194,6 +194,27 @@ struct Mat4 {
     }
 
     // Standard Blender Z-Up Euler XYZ model matrix: T * Rz * Ry * Rx * S
+    static Mat4 rotationMatrix(const Vec3& rotDeg) {
+        return rotateZ(rotDeg.z) * rotateY(rotDeg.y) * rotateX(rotDeg.x);
+    }
+
+    // Exact XYZ Euler decomposition (degrees) for column-major R = Rz * Ry * Rx (handles gimbal lock cleanly)
+    static Vec3 decomposeEulerXYZ(const Mat4& r) {
+        constexpr float kRad2Deg = 57.295779513f;
+        float sy = std::clamp(-r.m[2], -1.0f, 1.0f);
+        float ry = std::asin(sy);
+        float cy = std::cos(ry);
+        float rx, rz;
+        if (std::abs(cy) > 1e-4f) {
+            rx = std::atan2(r.m[6], r.m[10]);
+            rz = std::atan2(r.m[1], r.m[0]);
+        } else {
+            rz = 0.0f;
+            rx = std::atan2(-r.m[9], r.m[5]);
+        }
+        return {rx * kRad2Deg, ry * kRad2Deg, rz * kRad2Deg};
+    }
+
     static Mat4 modelMatrix(const Vec3& pos, const Vec3& rotDeg, const Vec3& scl) {
         return translate(pos) * rotateZ(rotDeg.z) * rotateY(rotDeg.y) * rotateX(rotDeg.x) * scale(scl);
     }

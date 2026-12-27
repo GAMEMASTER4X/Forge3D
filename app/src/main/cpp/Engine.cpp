@@ -1723,11 +1723,13 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
         float applied = std::fmod(rawApplied, 360.0f);
         if (std::abs(applied) < 1e-4f) applied = 0.0f;
         rotAppliedDeg_ = applied;
-        sel->rotation = dragStartRot_;
-        // Phase 1.13.4-fix2: Match cube spin plane 1-to-1 with each curved arrow's exact visual plane
-        if (activeAxis_ == 0) sel->rotation.y = wrapAngle360(dragStartRot_.y + applied);
-        else if (activeAxis_ == 1) sel->rotation.x = wrapAngle360(dragStartRot_.x + applied);
-        else sel->rotation.z = wrapAngle360(dragStartRot_.z + applied);
+        // Phase 1.13.4-fix3: True World-Space Rotation (pre-multiply R_world * R_start)
+        // Always rotates strictly in the arrow's World-Space plane regardless of prior object rotation!
+        Mat4 startR = Mat4::rotationMatrix(dragStartRot_);
+        Mat4 worldDelta = (activeAxis_ == 0) ? Mat4::rotateY(applied)
+                        : (activeAxis_ == 1 ? Mat4::rotateX(applied) : Mat4::rotateZ(applied));
+        Vec3 euler = Mat4::decomposeEulerXYZ(worldDelta * startR);
+        sel->rotation = {wrapAngle360(euler.x), wrapAngle360(euler.y), wrapAngle360(euler.z)};
         std::snprintf(buf, sizeof(buf), "Rotate %s: %+.1f\xC2\xB0", axisName, applied);
         liveTransformText_ = buf;
     } else if (activeTool_ == 3) {
@@ -2160,7 +2162,26 @@ void ForgeEngine::setTransform(float px, float py, float pz, float rx, float ry,
     if (auto* sel = findSelected()) {
         pushUndoSnapshot();
         sel->position = {px, py, pz};
-        sel->rotation = {wrapAngle360(rx), wrapAngle360(ry), wrapAngle360(rz)};
+        float nrx = wrapAngle360(rx), nry = wrapAngle360(ry), nrz = wrapAngle360(rz);
+        auto shortestDelta = [](float target, float cur) {
+            float d = std::fmod(target - cur + 540.0f, 360.0f) - 180.0f;
+            return d;
+        };
+        float dx = shortestDelta(nrx, sel->rotation.x);
+        float dy = shortestDelta(nry, sel->rotation.y);
+        float dz = shortestDelta(nrz, sel->rotation.z);
+        int changed = (std::abs(dx) > 1e-3f ? 1 : 0) + (std::abs(dy) > 1e-3f ? 1 : 0) + (std::abs(dz) > 1e-3f ? 1 : 0);
+        bool isReset = (nrx < 1e-3f && nry < 1e-3f && nrz < 1e-3f);
+        if (changed == 1 && !isReset) {
+            // Phase 1.13.4-fix3: Single-axis numeric rotation also applies in World Space
+            Mat4 curR = Mat4::rotationMatrix(sel->rotation);
+            Mat4 wDelta = (std::abs(dx) > 1e-3f) ? Mat4::rotateX(dx)
+                        : ((std::abs(dy) > 1e-3f) ? Mat4::rotateY(dy) : Mat4::rotateZ(dz));
+            Vec3 euler = Mat4::decomposeEulerXYZ(wDelta * curR);
+            sel->rotation = {wrapAngle360(euler.x), wrapAngle360(euler.y), wrapAngle360(euler.z)};
+        } else {
+            sel->rotation = {nrx, nry, nrz};
+        }
         sel->scale = {std::clamp(sx, 0.05f, 100.0f), std::clamp(sy, 0.05f, 100.0f), std::clamp(sz, 0.05f, 100.0f)};
     }
 }
