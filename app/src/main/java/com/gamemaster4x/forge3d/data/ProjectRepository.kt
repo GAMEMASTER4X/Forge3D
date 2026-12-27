@@ -37,15 +37,30 @@ class ProjectRepository(context: Context) {
         return "Project_${System.currentTimeMillis().toString().takeLast(10)}"
     }
 
-    fun thumbnailFile(projectId: String): File = File(rootDir, "${projectId}_thumb.png")
+    fun thumbnailFile(projectId: String): File = File(rootDir, "${projectId}_thumb.jpg")
+    private fun legacyThumbnailFile(projectId: String): File = File(rootDir, "${projectId}_thumb.png")
+
+    private fun resolveExistingThumb(projectId: String): File? {
+        val jpg = thumbnailFile(projectId)
+        if (jpg.exists() && jpg.length() > 0L) return jpg
+        val png = legacyThumbnailFile(projectId)
+        if (png.exists() && png.length() > 0L) return png
+        return null
+    }
 
     fun saveThumbnail(projectId: String, bitmap: Bitmap) {
         try {
-            val targetW = 360
-            val targetH = ((bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)) * targetW).toInt().coerceIn(140, 260)
+            val targetW = 320
+            val targetH = 180
             val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-            FileOutputStream(thumbnailFile(projectId)).use { out ->
-                scaled.compress(Bitmap.CompressFormat.PNG, 90, out)
+            val dest = thumbnailFile(projectId)
+            val tmp = File(rootDir, "${projectId}_thumb.tmp")
+            FileOutputStream(tmp).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 68, out)
+            }
+            if (tmp.exists() && tmp.length() > 0L) {
+                tmp.renameTo(dest)
+                legacyThumbnailFile(projectId).delete()
             }
             if (scaled !== bitmap) scaled.recycle()
         } catch (_: Throwable) {
@@ -61,7 +76,7 @@ class ProjectRepository(context: Context) {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val pid = o.getString("id")
-                    val thumb = thumbnailFile(pid)
+                    val thumb = resolveExistingThumb(pid)
                     add(
                         ForgeProject(
                             id = pid,
@@ -71,7 +86,7 @@ class ProjectRepository(context: Context) {
                             triCount = o.optInt("triCount", 12),
                             starterTypeId = o.optInt("starterTypeId", 0),
                             lastBackupAt = o.optLong("lastBackupAt", 0L),
-                            thumbnailPath = if (thumb.exists()) thumb.absolutePath else null
+                            thumbnailPath = thumb?.absolutePath
                         )
                     )
                 }

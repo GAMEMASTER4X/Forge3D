@@ -1195,9 +1195,12 @@ std::string exportSceneToOBJ(const std::vector<SceneObject>& objects, int upAxis
         ss << "\no " << obj.name << "\n";
         Mat4 model = obj.getModelMatrix();
         Mat3 nmat = obj.getNormalMatrix();
+        float cr = std::clamp(obj.color.x, 0.0f, 1.0f);
+        float cg = std::clamp(obj.color.y, 0.0f, 1.0f);
+        float cb = std::clamp(obj.color.z, 0.0f, 1.0f);
         for (const auto& v : obj.vertices) {
             Vec3 wp = convertUpAxis(model.transformPoint({v.x, v.y, v.z}), upAxis);
-            ss << "v " << wp.x << " " << wp.y << " " << wp.z << "\n";
+            ss << "v " << wp.x << " " << wp.y << " " << wp.z << " " << cr << " " << cg << " " << cb << "\n";
         }
         for (const auto& v : obj.vertices) {
             Vec3 wn = convertUpAxis(nmat.transformDir({v.nx, v.ny, v.nz}).normalized(), upAxis).normalized();
@@ -1265,8 +1268,13 @@ bool importOBJMesh(const std::string& text, int id, const std::string& name, Sce
         if (line.size() < 2) continue;
         if (line[0] == 'v' && std::isspace(static_cast<unsigned char>(line[1]))) {
             std::istringstream ls(line.substr(2));
-            float x = 0, y = 0, z = 0;
-            if (ls >> x >> y >> z) positions.push_back({x, y, z});
+            float x = 0, y = 0, z = 0, r = -1.0f, g = -1.0f, b = -1.0f;
+            if (ls >> x >> y >> z) {
+                positions.push_back({x, y, z});
+                if (positions.size() == 1 && (ls >> r >> g >> b)) {
+                    outObj.color = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+                }
+            }
         } else if (line[0] == 'f' && std::isspace(static_cast<unsigned char>(line[1]))) {
             std::istringstream ls(line.substr(2));
             std::string tok;

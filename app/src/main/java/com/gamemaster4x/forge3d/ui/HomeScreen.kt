@@ -126,7 +126,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.10",
+                            "Mobile 3D Studio · Phase 1.13.3",
                             color = ForgeColors.TextSecondary,
                             fontSize = 10.sp
                         )
@@ -239,10 +239,10 @@ fun HomeScreen(
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 215.dp),
+                            columns = GridCells.Adaptive(minSize = 158.dp),
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(projects, key = { it.id }) { proj ->
                                 ProjectCard(
@@ -516,7 +516,7 @@ private fun ProjectCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(96.dp)
+                .height(82.dp)
                 .background(
                     Brush.linearGradient(
                         listOf(Color(0xFF23262E), Color(0xFF1A1C22))

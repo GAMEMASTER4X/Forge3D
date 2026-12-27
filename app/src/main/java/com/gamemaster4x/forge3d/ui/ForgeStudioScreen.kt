@@ -20,6 +20,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -221,6 +224,17 @@ fun ForgeStudioScreen(
     LaunchedEffect(sceneVersion) {
         refresh()
         viewportRef?.requestRender()
+    }
+
+    // Phase 1.13.3: Debounced auto-save + compact thumbnail capture so swiping app away NEVER resets thumbnail!
+    LaunchedEffect(sceneVersion, snapshot.objects.size, snapshot.totalTris, snapshot.selectedId) {
+        delay(1200L)
+        val vp = viewportRef
+        if (vp != null && snapshot.activeCameraId == -1) {
+            vp.captureFrame(cleanRender = false) { bmp ->
+                onSaveLocalNow(bmp)
+            }
+        }
     }
 
     fun triggerCleanRenderPng() {
@@ -3048,7 +3062,7 @@ fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "Mobile 3D Studio · Phase 1.13.2",
+                "Mobile 3D Studio · Phase 1.13.3",
                 color = ForgeColors.BlenderOrange,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
@@ -3128,40 +3142,69 @@ private fun BlenderNavGizmo3D(
     val latestAxes by rememberUpdatedState(axesSorted)
     val latestOnSnap by rememberUpdatedState(onSnapAxisPreset)
     val latestOnOrbit by rememberUpdatedState(onOrbitDrag)
+    var isInteracting by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .size(sizeDp)
             .clip(CircleShape)
-            .background(Color(0x66181A20))
-            .border(1.dp, Color(0x33FFFFFF), CircleShape)
+            .background(if (isInteracting) Color(0x5522252E) else Color.Transparent)
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val cxPx = size.width * 0.5f
-                    val cyPx = size.height * 0.5f
-                    val armPx = size.width * (armRadiusDp / 68f)
-                    val hitRadiusPx = size.width * 0.19f
-                    // Check front-most axes first
-                    var best: NavAxisItem? = null
-                    var bestDist = hitRadiusPx
-                    for (ax in latestAxes.asReversed()) {
-                        val px = cxPx + ax.sx * armPx
-                        val py = cyPx - ax.sy * armPx
-                        val d = hypot(offset.x - px, offset.y - py)
-                        if (d < bestDist) {
-                            bestDist = d
-                            best = ax
+                // Strictly isolated gesture: only activates when touch STARTS inside the gizmo!
+                // Random swipes passing over from the main viewport never trigger fast orbit.
+                val touchSlopPx = 6.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isInteracting = true
+                    var totalDrag = 0f
+                    var isDragging = false
+                    var lastPos = down.position
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (delta != Offset.Zero) {
+                                totalDrag += hypot(delta.x, delta.y)
+                                lastPos = change.position
+                                if (totalDrag >= touchSlopPx) {
+                                    isDragging = true
+                                }
+                                if (isDragging) {
+                                    change.consume()
+                                    // Fast, smooth ~3.5x Blender-style 360-degree orbit on gizmo drag
+                                    latestOnOrbit(delta.x * 3.5f, delta.y * 3.5f)
+                                }
+                            }
                         }
+                        if (!isDragging) {
+                            val cxPx = size.width * 0.5f
+                            val cyPx = size.height * 0.5f
+                            val armPx = size.width * (armRadiusDp / 68f)
+                            val hitRadiusPx = size.width * 0.21f
+                            var best: NavAxisItem? = null
+                            var bestDist = hitRadiusPx
+                            for (ax in latestAxes.asReversed()) {
+                                val px = cxPx + ax.sx * armPx
+                                val py = cyPx - ax.sy * armPx
+                                val d = hypot(lastPos.x - px, lastPos.y - py)
+                                if (d < bestDist) {
+                                    bestDist = d
+                                    best = ax
+                                }
+                            }
+                            if (best != null) {
+                                latestOnSnap(best.preset)
+                            }
+                        }
+                    } finally {
+                        isInteracting = false
                     }
-                    if (best != null) {
-                        latestOnSnap(best.preset)
-                    }
-                }
-            }
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    latestOnOrbit(dragAmount.x * 1.45f, dragAmount.y * 1.45f)
                 }
             }
     ) {
@@ -3169,35 +3212,53 @@ private fun BlenderNavGizmo3D(
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val arm = size.width * (armRadiusDp / 68f)
-            val posR = size.width * 0.125f
-            val negR = size.width * 0.095f
-            val rodW = 2.0.dp.toPx()
+            val posR = size.width * 0.130f
+            val negR = size.width * 0.112f
+            val rodW = 2.1.dp.toPx()
 
             axesSorted.forEach { ax ->
                 val endX = cx + ax.sx * arm
                 val endY = cy - ax.sy * arm
-                val fade = (0.45f + 0.55f * ((ax.depth + 1f) * 0.5f)).coerceIn(0.35f, 1f)
+                val fade = (0.48f + 0.52f * ((ax.depth + 1f) * 0.5f)).coerceIn(0.38f, 1f)
+                val negFront = !ax.positive && ax.depth > 0.85f
+
+                // Connecting rod for both positive and negative axes (matches Blender)
+                drawLine(
+                    color = ax.color.copy(alpha = (if (ax.positive || negFront) 0.90f else 0.62f) * fade),
+                    start = Offset(cx, cy),
+                    end = Offset(endX, endY),
+                    strokeWidth = rodW,
+                    cap = StrokeCap.Round
+                )
+
                 if (ax.positive) {
-                    drawLine(
-                        color = ax.color.copy(alpha = 0.85f * fade),
-                        start = Offset(cx, cy),
-                        end = Offset(endX, endY),
-                        strokeWidth = rodW,
-                        cap = StrokeCap.Round
-                    )
                     drawCircle(
                         color = ax.color.copy(alpha = fade),
                         radius = posR,
                         center = Offset(endX, endY)
                     )
-                } else {
+                } else if (negFront) {
+                    // Front-facing negative axis (-X / -Y / -Z): solid bright fill + crisp white rim (Blender exact)
                     drawCircle(
-                        color = Color(0xCC181A20),
+                        color = ax.color,
+                        radius = posR,
+                        center = Offset(endX, endY)
+                    )
+                    drawCircle(
+                        color = Color(0xEEFFFFFF),
+                        radius = posR,
+                        center = Offset(endX, endY),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                } else {
+                    // Recessed negative axis: dark translucent fill + colored ring
+                    drawCircle(
+                        color = ax.color.copy(alpha = 0.28f * fade),
                         radius = negR,
                         center = Offset(endX, endY)
                     )
                     drawCircle(
-                        color = ax.color.copy(alpha = 0.85f * fade),
+                        color = ax.color.copy(alpha = 0.88f * fade),
                         radius = negR,
                         center = Offset(endX, endY),
                         style = Stroke(width = 1.6.dp.toPx())
@@ -3206,24 +3267,27 @@ private fun BlenderNavGizmo3D(
             }
         }
 
-        // Crisp bold X / Y / Z labels on positive axis dots (drawn in exact depth order)
-        axesSorted.filter { it.positive }.forEach { ax ->
-            val xDp = (centerDp + ax.sx * armRadiusDp - 8f).dp
-            val yDp = (centerDp - ax.sy * armRadiusDp - 8f).dp
-            Box(
-                modifier = Modifier
-                    .offset(x = xDp, y = yDp)
-                    .size(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = ax.label,
-                    color = Color(0xFF14161A),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
+        // Crisp labels: positive axes (unless hidden directly behind front axis) + front-facing negative axes (-X/-Y/-Z)
+        axesSorted.forEach { ax ->
+            val showLabel = if (ax.positive) ax.depth >= -0.85f else ax.depth > 0.85f
+            if (showLabel) {
+                val xDp = (centerDp + ax.sx * armRadiusDp - 10f).dp
+                val yDp = (centerDp - ax.sy * armRadiusDp - 8f).dp
+                Box(
+                    modifier = Modifier
+                        .offset(x = xDp, y = yDp)
+                        .size(width = 20.dp, height = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = ax.label,
+                        color = Color(0xFF14161A),
+                        fontSize = if (ax.positive) 9.sp else 8.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

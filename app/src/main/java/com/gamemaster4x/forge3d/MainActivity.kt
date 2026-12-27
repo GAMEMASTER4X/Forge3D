@@ -36,6 +36,12 @@ class MainActivity : ComponentActivity() {
 
     private var onProjectsChanged: (() -> Unit)? = null
     private var onSceneImported: ((ForgeProject?) -> Unit)? = null
+    private var onPauseAutoSave: (() -> Unit)? = null
+
+    override fun onPause() {
+        onPauseAutoSave?.invoke()
+        super.onPause()
+    }
 
     private val saveDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -241,6 +247,7 @@ class MainActivity : ComponentActivity() {
 
             DisposableEffect(Unit) {
                 onProjectsChanged = { reloadProjects() }
+                onPauseAutoSave = { persistActiveProject(null) }
                 onSceneImported = { created ->
                     if (created != null) {
                         activeProject = created
@@ -252,6 +259,7 @@ class MainActivity : ComponentActivity() {
                 onDispose {
                     onProjectsChanged = null
                     onSceneImported = null
+                    onPauseAutoSave = null
                 }
             }
 
