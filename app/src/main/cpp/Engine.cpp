@@ -1724,8 +1724,9 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
         if (std::abs(applied) < 1e-4f) applied = 0.0f;
         rotAppliedDeg_ = applied;
         sel->rotation = dragStartRot_;
-        if (activeAxis_ == 0) sel->rotation.x = wrapAngle360(dragStartRot_.x + applied);
-        else if (activeAxis_ == 1) sel->rotation.y = wrapAngle360(dragStartRot_.y + applied);
+        // Phase 1.13.4-fix2: Match cube spin plane 1-to-1 with each curved arrow's exact visual plane
+        if (activeAxis_ == 0) sel->rotation.y = wrapAngle360(dragStartRot_.y + applied);
+        else if (activeAxis_ == 1) sel->rotation.x = wrapAngle360(dragStartRot_.x + applied);
         else sel->rotation.z = wrapAngle360(dragStartRot_.z + applied);
         std::snprintf(buf, sizeof(buf), "Rotate %s: %+.1f\xC2\xB0", axisName, applied);
         liveTransformText_ = buf;
