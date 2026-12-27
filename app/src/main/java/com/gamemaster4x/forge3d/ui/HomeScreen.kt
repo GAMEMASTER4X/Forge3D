@@ -126,7 +126,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.13.3",
+                            "Mobile 3D Studio · Phase 1.13.4",
                             color = ForgeColors.TextSecondary,
                             fontSize = 10.sp
                         )

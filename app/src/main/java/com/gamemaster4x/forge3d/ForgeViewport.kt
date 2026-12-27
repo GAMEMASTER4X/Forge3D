@@ -10,7 +10,9 @@ import android.os.Looper
 import android.view.MotionEvent
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.hypot
 
@@ -41,6 +43,50 @@ class ForgeViewport(
 
     init {
         setEGLContextClientVersion(3)
+        // Phase 1.13.4: Request 4x MSAA + 24-bit Depth Buffer for razor-sharp 1080p edges & zero Z-fighting
+        setEGLConfigChooser(object : EGLConfigChooser {
+            override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+                val eglOpenglEs3Bit = 0x0040
+                val attempts = listOf(
+                    intArrayOf(
+                        EGL10.EGL_RENDERABLE_TYPE, eglOpenglEs3Bit,
+                        EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                        EGL10.EGL_DEPTH_SIZE, 24,
+                        EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4,
+                        EGL10.EGL_NONE
+                    ),
+                    intArrayOf(
+                        EGL10.EGL_RENDERABLE_TYPE, eglOpenglEs3Bit,
+                        EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                        EGL10.EGL_DEPTH_SIZE, 24,
+                        EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 2,
+                        EGL10.EGL_NONE
+                    ),
+                    intArrayOf(
+                        EGL10.EGL_RENDERABLE_TYPE, eglOpenglEs3Bit,
+                        EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                        EGL10.EGL_DEPTH_SIZE, 24,
+                        EGL10.EGL_NONE
+                    ),
+                    intArrayOf(
+                        EGL10.EGL_RENDERABLE_TYPE, eglOpenglEs3Bit,
+                        EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
+                        EGL10.EGL_DEPTH_SIZE, 16,
+                        EGL10.EGL_NONE
+                    )
+                )
+                val numConfig = IntArray(1)
+                for (spec in attempts) {
+                    if (egl.eglChooseConfig(display, spec, null, 0, numConfig) && numConfig[0] > 0) {
+                        val configs = arrayOfNulls<EGLConfig>(numConfig[0])
+                        if (egl.eglChooseConfig(display, spec, configs, numConfig[0], numConfig)) {
+                            configs.firstOrNull()?.let { return it }
+                        }
+                    }
+                }
+                throw IllegalStateException("No matching OpenGL ES 3.0 EGLConfig found")
+            }
+        })
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
                 NativeEngine.onSurfaceCreated()

@@ -2208,26 +2208,6 @@ fun ForgeStudioScreen(
                     AxisValueChip("Y", vy, suffix, ForgeColors.AxisGreen, snapshot.activeAxis == 1)
                     AxisValueChip("Z", vz, suffix, ForgeColors.AxisBlue, snapshot.activeAxis == 2)
                 }
-            } else if (!inCameraView) {
-                // Phase 1.10 Animation-Ready Collapsed Timeline Dock Handle (Phase 2 Animation!)
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ForgeColors.PanelDark.copy(alpha = 0.88f))
-                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
-                        .blockViewportTouch()
-                        .clickable {
-                            showToast("Animation Timeline & Keyframes — Phase 2 Next!")
-                        }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Timeline", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    ForgeIcon(ForgeIconType.CHEVRON_UP, ForgeColors.BlenderOrange, 13.dp)
-                    Box(Modifier.width(1.dp).height(11.dp).background(ForgeColors.PanelBorder))
-                    Text("1 / 250", color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
             }
         }
 
@@ -3062,7 +3042,7 @@ fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "Mobile 3D Studio · Phase 1.13.3",
+                "Mobile 3D Studio · Phase 1.13.4",
                 color = ForgeColors.BlenderOrange,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
@@ -3148,7 +3128,8 @@ private fun BlenderNavGizmo3D(
         modifier = Modifier
             .size(sizeDp)
             .clip(CircleShape)
-            .background(if (isInteracting) Color(0x5522252E) else Color.Transparent)
+            .background(if (isInteracting) Color(0x6E1E212B) else Color(0x3A15171E))
+            .border(0.75.dp, if (isInteracting) Color(0x44FFFFFF) else Color(0x22FFFFFF), CircleShape)
             .pointerInput(Unit) {
                 // Strictly isolated gesture: only activates when touch STARTS inside the gizmo!
                 // Random swipes passing over from the main viewport never trigger fast orbit.
