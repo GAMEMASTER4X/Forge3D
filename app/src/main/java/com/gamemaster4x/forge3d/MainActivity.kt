@@ -254,6 +254,9 @@ class MainActivity : ComponentActivity() {
                 NativeEngine.deleteSelected()
                 NativeEngine.selectObjectById(result.importedObjectIds.first())
             }
+            if (result.importedObjectIds.isNotEmpty()) {
+                NativeEngine.focusSelected()
+            }
             result.thumbnails.forEach { (key, bmp) ->
                 onPbrMapLoaded?.invoke(key, bmp)
             }

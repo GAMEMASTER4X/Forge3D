@@ -496,7 +496,19 @@ object ModelImporter {
             return if (len > 1e-6f) Triple(rx / len, ry / len, rz / len) else Triple(0f, 1f, 0f)
         }
 
-        fun importMeshNode(nodeName: String, meshIdx: Int, worldMatYUp: FloatArray) {
+        class PendingMeshNode(
+            val name: String,
+            val worldVerts: FloatArray, // interleaved [wx, wy, wz, nx, ny, nz, u, v] in Forge3D Z-Up
+            val indices: IntArray,
+            val subMeshes: IntArray,
+            val localMatMap: LinkedHashMap<Int, Int>
+        )
+        val pendingNodes = ArrayList<PendingMeshNode>()
+        var gMinX = Float.POSITIVE_INFINITY; var gMaxX = Float.NEGATIVE_INFINITY
+        var gMinY = Float.POSITIVE_INFINITY; var gMaxY = Float.NEGATIVE_INFINITY
+        var gMinZ = Float.POSITIVE_INFINITY; var gMaxZ = Float.NEGATIVE_INFINITY
+
+        fun collectMeshNode(nodeName: String, meshIdx: Int, worldMatYUp: FloatArray) {
             if (meshIdx < 0 || meshIdx >= meshesArr.length()) return
             val meshObj = meshesArr.getJSONObject(meshIdx)
             val prims = meshObj.optJSONArray("primitives") ?: return
@@ -506,11 +518,6 @@ object ModelImporter {
             val idxList = ArrayList<Int>()
             val subList = ArrayList<Int>()
             val localMatMap = LinkedHashMap<Int, Int>() // glTF matIdx -> local slotIdx
-
-            // Compute node origin in Z-Up so gizmo sits neatly at the node's pivot!
-            val pivX = worldMatYUp[12]
-            val pivY = -worldMatYUp[14]
-            val pivZ = worldMatYUp[13]
 
             for (p in 0 until prims.length()) {
                 val prim = prims.getJSONObject(p)
@@ -529,10 +536,15 @@ object ModelImporter {
                 val baseVert = vertsList.size / 8
                 for (i in 0 until vCount) {
                     val (wx, wy, wz) = transformPoint(worldMatYUp, pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
-                    // Convert glTF Y-Up (wx, wy, wz) -> Forge3D Z-Up (wx, -wz, wy), relative to node pivot
-                    val lx = wx - pivX
-                    val ly = (-wz) - pivY
-                    val lz = wy - pivZ
+                    // Convert glTF Y-Up (wx, wy, wz) -> Forge3D Z-Up (zx, zy, zz)
+                    val zx = wx
+                    val zy = -wz
+                    val zz = wy
+                    if (zx.isFinite() && zy.isFinite() && zz.isFinite()) {
+                        if (zx < gMinX) gMinX = zx; if (zx > gMaxX) gMaxX = zx
+                        if (zy < gMinY) gMinY = zy; if (zy > gMaxY) gMaxY = zy
+                        if (zz < gMinZ) gMinZ = zz; if (zz > gMaxZ) gMaxZ = zz
+                    }
 
                     var nx = 0f; var ny = 0f; var nz = 0f
                     if (nrm != null && i * 3 + 2 < nrm.size) {
@@ -541,7 +553,7 @@ object ModelImporter {
                     }
                     val u = if (uvs != null && i * 2 + 1 < uvs.size) uvs[i * 2] else 0f
                     val v = if (uvs != null && i * 2 + 1 < uvs.size) uvs[i * 2 + 1] else 0f
-                    vertsList.add(lx); vertsList.add(ly); vertsList.add(lz)
+                    vertsList.add(zx); vertsList.add(zy); vertsList.add(zz)
                     vertsList.add(nx); vertsList.add(ny); vertsList.add(nz)
                     vertsList.add(u); vertsList.add(v)
                 }
@@ -558,34 +570,8 @@ object ModelImporter {
             }
 
             if (vertsList.isEmpty() || idxList.isEmpty()) return
-
             val finalName = nodeName.ifBlank { meshObj.optString("name", baseName) }
-            val objId = NativeEngine.beginImportedMesh(
-                finalName,
-                pivX, pivY, pivZ,
-                0f, 0f, 0f,
-                1f, 1f, 1f,
-                vertsList.toFloatArray(),
-                idxList.toIntArray(),
-                subList.toIntArray()
-            )
-            if (objId < 0) return
-            importedIds.add(objId)
-
-            for ((gltfMatIdx, localSlot) in localMatMap) {
-                val entry = parsedMats.getOrNull(gltfMatIdx)
-                val pm = entry?.first ?: ParsedMat(name = "Material ${localSlot + 1}")
-                NativeEngine.setImportedMaterialSlot(
-                    objId, localSlot, pm.name,
-                    pm.r, pm.g, pm.b,
-                    pm.metallic, pm.roughness, pm.emission, pm.opacity,
-                    pm.alphaMode, pm.doubleSided, pm.normalStrength
-                )
-                entry?.second?.forEach { (mapType, decImg) ->
-                    NativeEngine.setImportedMaterialTexture(objId, localSlot, mapType, decImg.width, decImg.height, decImg.rgba)
-                    thumbs["${objId}_${localSlot}_${mapType}"] = decImg.thumb
-                }
-            }
+            pendingNodes.add(PendingMeshNode(finalName, vertsList.toFloatArray(), idxList.toIntArray(), subList.toIntArray(), localMatMap))
         }
 
         val visitedNodes = HashSet<Int>()
@@ -594,7 +580,7 @@ object ModelImporter {
             val nObj = nodesArr.getJSONObject(nodeIdx)
             val worldMat = mul4(parentMat, nodeLocalMatrix(nObj))
             if (nObj.has("mesh")) {
-                importMeshNode(nObj.optString("name", ""), nObj.getInt("mesh"), worldMat)
+                collectMeshNode(nObj.optString("name", ""), nObj.getInt("mesh"), worldMat)
             }
             val children = nObj.optJSONArray("children")
             if (children != null) {
@@ -619,7 +605,79 @@ object ModelImporter {
             }
         } else {
             for (m in 0 until meshesArr.length()) {
-                importMeshNode(baseName, m, identity4())
+                collectMeshNode(baseName, m, identity4())
+            }
+        }
+
+        // Global Bounding-Box Auto-Center (X,Y -> 0), Ground Snap (Z -> 0), and Smart Auto-Scale
+        if (pendingNodes.isNotEmpty() && gMinX.isFinite() && gMaxX.isFinite()) {
+            val gCx = (gMinX + gMaxX) * 0.5f
+            val gCy = (gMinY + gMaxY) * 0.5f
+            val gGroundZ = gMinZ
+            val spanX = gMaxX - gMinX
+            val spanY = gMaxY - gMinY
+            val spanZ = gMaxZ - gMinZ
+            val maxDim = maxOf(spanX, spanY, spanZ)
+            val autoScale = if (maxDim > 12.0f || (maxDim > 1e-5f && maxDim < 0.08f)) {
+                3.5f / maxDim
+            } else {
+                1.0f
+            }
+
+            for (pn in pendingNodes) {
+                val v = pn.worldVerts
+                val vCount = v.size / 8
+                // 1. Shift & scale all vertices into centered studio space + compute this node's own bounds
+                var nMinX = Float.POSITIVE_INFINITY; var nMaxX = Float.NEGATIVE_INFINITY
+                var nMinY = Float.POSITIVE_INFINITY; var nMaxY = Float.NEGATIVE_INFINITY
+                var nMinZ = Float.POSITIVE_INFINITY; var nMaxZ = Float.NEGATIVE_INFINITY
+                for (i in 0 until vCount) {
+                    val o = i * 8
+                    val sx = (v[o] - gCx) * autoScale
+                    val sy = (v[o + 1] - gCy) * autoScale
+                    val sz = (v[o + 2] - gGroundZ) * autoScale
+                    v[o] = sx; v[o + 1] = sy; v[o + 2] = sz
+                    if (sx < nMinX) nMinX = sx; if (sx > nMaxX) nMaxX = sx
+                    if (sy < nMinY) nMinY = sy; if (sy > nMaxY) nMaxY = sy
+                    if (sz < nMinZ) nMinZ = sz; if (sz > nMaxZ) nMaxZ = sz
+                }
+                // 2. Place node's pivot cleanly at its own mesh center (X,Y) & bottom (Z) so Gizmo sits ON the object!
+                val pivX = if (nMinX.isFinite()) (nMinX + nMaxX) * 0.5f else 0f
+                val pivY = if (nMinY.isFinite()) (nMinY + nMaxY) * 0.5f else 0f
+                val pivZ = if (nMinZ.isFinite()) nMinZ else 0f
+                for (i in 0 until vCount) {
+                    val o = i * 8
+                    v[o] -= pivX
+                    v[o + 1] -= pivY
+                    v[o + 2] -= pivZ
+                }
+
+                val objId = NativeEngine.beginImportedMesh(
+                    pn.name,
+                    pivX, pivY, pivZ,
+                    0f, 0f, 0f,
+                    1f, 1f, 1f,
+                    v,
+                    pn.indices,
+                    pn.subMeshes
+                )
+                if (objId < 0) continue
+                importedIds.add(objId)
+
+                for ((gltfMatIdx, localSlot) in pn.localMatMap) {
+                    val entry = parsedMats.getOrNull(gltfMatIdx)
+                    val pm = entry?.first ?: ParsedMat(name = "Material ${localSlot + 1}")
+                    NativeEngine.setImportedMaterialSlot(
+                        objId, localSlot, pm.name,
+                        pm.r, pm.g, pm.b,
+                        pm.metallic, pm.roughness, pm.emission, pm.opacity,
+                        pm.alphaMode, pm.doubleSided, pm.normalStrength
+                    )
+                    entry?.second?.forEach { (mapType, decImg) ->
+                        NativeEngine.setImportedMaterialTexture(objId, localSlot, mapType, decImg.width, decImg.height, decImg.rgba)
+                        thumbs["${objId}_${localSlot}_${mapType}"] = decImg.thumb
+                    }
+                }
             }
         }
 

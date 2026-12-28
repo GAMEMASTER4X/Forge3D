@@ -20,7 +20,7 @@ import kotlin.math.hypot
 class ForgeViewport(
     context: Context,
     private val onSceneMutated: () -> Unit,
-    private val onViewportTouchDown: () -> Unit = {}
+    private val onViewportTouchDown: () -> Boolean = { false }
 ) : GLSurfaceView(context) {
 
     private var prevX = 0f
@@ -33,6 +33,7 @@ class ForgeViewport(
     private var moved = false
     private var multiTouch = false
     private var lockedAxis = -1
+    private var dismissedOverlayOnDown = false
     private var lastOrbitSyncNs = 0L
 
     @Volatile
@@ -157,12 +158,12 @@ class ForgeViewport(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                onViewportTouchDown()
+                dismissedOverlayOnDown = onViewportTouchDown()
                 prevX = event.x; prevY = event.y
                 downX = event.x; downY = event.y
                 moved = false
                 multiTouch = false
-                if (width > 0 && height > 0) {
+                if (!dismissedOverlayOnDown && width > 0 && height > 0) {
                     lockedAxis = NativeEngine.onTouchDown(event.x / width.toFloat(), event.y / height.toFloat())
                     if (lockedAxis != -1) onSceneMutated()
                 }
@@ -214,9 +215,11 @@ class ForgeViewport(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val wasLocked = lockedAxis != -1
+                val wasDismiss = dismissedOverlayOnDown
+                dismissedOverlayOnDown = false
                 NativeEngine.onTouchUp()
                 lockedAxis = -1
-                if (!moved && !multiTouch && !wasLocked && width > 0 && height > 0) {
+                if (!moved && !multiTouch && !wasLocked && !wasDismiss && width > 0 && height > 0) {
                     NativeEngine.tapSelect(event.x / width.toFloat(), event.y / height.toFloat())
                 }
                 onSceneMutated()

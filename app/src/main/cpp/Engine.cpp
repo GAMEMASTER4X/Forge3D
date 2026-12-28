@@ -797,7 +797,7 @@ void ForgeEngine::onDrawFrame() {
             }
         }
 
-        if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
+        if (auto* sel = findSelected(); sel && sel->visible && (sel->objectType != 0 || !sel->vertices.empty()) && activeTool_ >= 1 && activeTool_ <= 3) {
             drawGizmo(sel->position, vp);
         }
     }
@@ -1701,7 +1701,7 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
     rotAppliedDeg_ = 0.0f;
     liveTransformText_.clear();
     auto* sel = findSelected();
-    if (!sel || !sel->visible || activeTool_ < 1 || activeTool_ > 3) return -1;
+    if (!sel || !sel->visible || (sel->objectType == 0 && sel->vertices.empty()) || activeTool_ < 1 || activeTool_ > 3) return -1;
     if (activeCameraId_ != -1) return -1;
 
     Mat4 vp = getViewProj();
@@ -2388,7 +2388,41 @@ void ForgeEngine::duplicateSelected() {
     pushUndoSnapshot();
     SceneObject copy = *sel;
     copy.id = nextId_++;
-    copy.name = sel->name + "_copy";
+
+    // Smart Clean Copy Naming: "Cube Copy", "Cube Copy 0", "Cube Copy 1", "Cube Copy 2"...
+    std::string base = sel->name;
+    // Strip trailing "_copy" repetitions if any
+    while (base.size() >= 5 && base.substr(base.size() - 5) == "_copy") {
+        base = base.substr(0, base.size() - 5);
+    }
+    // Strip trailing " Copy <digits>" or " Copy"
+    auto copyPos = base.rfind(" Copy");
+    if (copyPos != std::string::npos) {
+        std::string tail = base.substr(copyPos + 5);
+        bool allDigitsAfterSpace = (tail.empty()) ||
+            (tail.size() >= 2 && tail[0] == ' ' && std::all_of(tail.begin() + 1, tail.end(), [](unsigned char c){ return std::isdigit(c); }));
+        if (allDigitsAfterSpace) {
+            base = base.substr(0, copyPos);
+        }
+    }
+    if (base.empty()) base = "Object";
+
+    auto nameExists = [&](const std::string& candidate) {
+        for (const auto& o : objects_) {
+            if (o.name == candidate) return true;
+        }
+        return false;
+    };
+
+    std::string nextName = base + " Copy";
+    if (nameExists(nextName)) {
+        int idx = 0;
+        while (nameExists(base + " Copy " + std::to_string(idx))) {
+            idx++;
+        }
+        nextName = base + " Copy " + std::to_string(idx);
+    }
+    copy.name = nextName;
     copy.position.x += 0.9f;
     objects_.push_back(copy);
     selectedId_ = copy.id;
