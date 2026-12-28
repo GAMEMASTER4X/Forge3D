@@ -81,6 +81,7 @@ public:
     void setSmoothShading(bool smooth);
     void setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b);
     void setCameraFov(int id, float fov);
+    void setCameraZoom(int id, float zoom);
 
     // Object Mode Join (Edit Mode tools cleanly cleared for Phase 1.14 redesign)
     bool joinObjects(const std::vector<int>& ids);

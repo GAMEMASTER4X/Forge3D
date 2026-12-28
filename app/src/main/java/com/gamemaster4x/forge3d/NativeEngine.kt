@@ -41,6 +41,7 @@ data class SceneObjectInfo(
     val lightType: Int = 0,
     val lightIntensity: Float = 1.4f,
     val cameraFov: Float = 48.0f,
+    val cameraZoom: Float = 0.0f,
     val tris: Int,
     val selectedFace: Int = -1,
     val tracePoints: Int = 0,
@@ -158,6 +159,7 @@ object NativeEngine {
     external fun setSmoothShading(smooth: Boolean)
     external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
     external fun setCameraFov(id: Int, fov: Float)
+    external fun setCameraZoom(id: Int, zoom: Float)
 
     // Object Mode Join (Old Edit Mode tools cleanly cleared for Phase 1.14 redesign)
     external fun joinObjects(ids: IntArray): Boolean
@@ -225,6 +227,7 @@ object NativeEngine {
                             lightType = o.optInt("ltype", 0),
                             lightIntensity = o.optDouble("lint", 1.4).toFloat(),
                             cameraFov = o.optDouble("fov", 48.0).toFloat(),
+                            cameraZoom = o.optDouble("camZoom", 0.0).toFloat(),
                             tris = o.getInt("tris"),
                             selectedFace = o.optInt("selFace", -1),
                             tracePoints = o.optInt("tPts", 0),

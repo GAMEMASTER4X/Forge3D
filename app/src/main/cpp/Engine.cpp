@@ -653,7 +653,12 @@ Mat4 ForgeEngine::getViewProj() const {
     Mat4 proj;
     if (activeCameraId_ != -1) {
         if (const auto* camObj = findObjectByIdConst(activeCameraId_)) {
-            proj = Mat4::perspective(std::clamp(camObj->cameraFov, 20.0f, 100.0f), aspect, 0.05f, 2000.0f);
+            float fovPct = std::clamp(camObj->cameraFov, 0.0f, 100.0f);
+            float baseDeg = 15.0f + (fovPct / 100.0f) * 105.0f;
+            float zoomScale = std::pow(2.0f, std::clamp(camObj->cameraZoom, -100.0f, 100.0f) / 50.0f);
+            float effHalfRad = std::atan(std::tan(deg2rad(baseDeg) * 0.5f) / zoomScale);
+            float effDeg = std::clamp(effHalfRad * (360.0f / 3.14159265f), 5.0f, 148.0f);
+            proj = Mat4::perspective(effDeg, aspect, 0.05f, 2000.0f);
             Mat4 rotMat = Mat4::modelMatrix({0, 0, 0}, camObj->rotation, {1, 1, 1});
             // In Z-Up, Scene Camera looks along local +Y with local +Z up
             Vec3 forward = rotMat.transformPoint({0.0f, 1.0f, 0.0f}).normalized();
@@ -823,7 +828,11 @@ void ForgeEngine::drawGridAndAxes(const Mat4& vp) {
 // Exact Blender Wireframe 3D Camera (Pyramid Frustum + Solid Upward Triangle Marker)
 void ForgeEngine::drawCameraWireframe(const SceneObject& obj, const Mat4& vp, bool isSelected) {
     Mat4 model = obj.getModelMatrix();
-    float fovRad = deg2rad(std::clamp(obj.cameraFov, 20.0f, 100.0f));
+    float fovPct = std::clamp(obj.cameraFov, 0.0f, 100.0f);
+    float baseDeg = 15.0f + (fovPct / 100.0f) * 105.0f;
+    float zoomScale = std::pow(2.0f, std::clamp(obj.cameraZoom, -100.0f, 100.0f) / 50.0f);
+    float effHalfRad = std::atan(std::tan(deg2rad(baseDeg) * 0.5f) / zoomScale);
+    float fovRad = deg2rad(std::clamp(effHalfRad * (360.0f / 3.14159265f), 5.0f, 148.0f));
     float dist = 0.72f;
     float halfH = std::tan(fovRad * 0.5f) * dist * 0.72f;
     float halfW = halfH * 1.48f;
@@ -2628,7 +2637,17 @@ void ForgeEngine::setCameraFov(int id, float fov) {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& o : objects_) {
         if (o.id == id && o.objectType == 1) {
-            o.cameraFov = std::clamp(fov, 20.0f, 100.0f);
+            o.cameraFov = std::clamp(fov, 0.0f, 100.0f);
+            break;
+        }
+    }
+}
+
+void ForgeEngine::setCameraZoom(int id, float zoom) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& o : objects_) {
+        if (o.id == id && o.objectType == 1) {
+            o.cameraZoom = std::clamp(zoom, -100.0f, 100.0f);
             break;
         }
     }
@@ -2816,6 +2835,7 @@ std::string ForgeEngine::getSceneStateJson() {
            << ",\"ltype\":" << o.lightType
            << ",\"lint\":" << o.lightIntensity
            << ",\"fov\":" << o.cameraFov
+           << ",\"camZoom\":" << o.cameraZoom
            << ",\"tris\":" << o.triangleCount() << ",\"selFace\":" << o.selectedFace << ",\"tPts\":" << o.tracePoints.size() << ",\"tClosed\":" << (o.traceClosed ? "true" : "false")
            << ",\"activeMat\":" << o.activeMaterialSlot << ",\"materials\":[";
         if (o.materials.empty()) {

@@ -480,6 +480,7 @@ SceneObject createPrimitive(PrimitiveType type, int id, const std::string& name)
             obj.rotation = {wrapAngle360(-16.0f), 0.0f, 0.0f}; // Tilts +Y forward slightly down toward origin
             obj.color = {0.75f, 0.78f, 0.85f};
             obj.cameraFov = 48.0f;
+            obj.cameraZoom = 0.0f;
             // Minimal proxy box for bounds (actual viewport draw uses crisp Blender Wireframe Pyramid Frustum!)
             addBox(obj.vertices, obj.indices, {0, 0, 0}, {0.2f, 0.2f, 0.2f});
             break;
@@ -1240,6 +1241,7 @@ std::string exportSceneToF3D(const std::vector<SceneObject>& objects) {
            << ",\"ltype\":" << o.lightType
            << ",\"lint\":" << o.lightIntensity
            << ",\"fov\":" << o.cameraFov
+           << ",\"camZoom\":" << o.cameraZoom
            << ",\"verts\":[";
         for (size_t vi = 0; vi < o.vertices.size(); ++vi) {
             const auto& v = o.vertices[vi];
@@ -1456,7 +1458,8 @@ bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& o
         obj.procTexture = std::clamp(parseOptInt(chunk, "\"ptex\":", 0), 0, 3);
         obj.lightType = std::clamp(parseOptInt(chunk, "\"ltype\":", 2), 0, 2);
         obj.lightIntensity = std::clamp(parseOptFloat(chunk, "\"lint\":", 1.4f), 0.0f, 4.0f);
-        obj.cameraFov = std::clamp(parseOptFloat(chunk, "\"fov\":", 48.0f), 20.0f, 100.0f);
+        obj.cameraFov = std::clamp(parseOptFloat(chunk, "\"fov\":", 48.0f), 0.0f, 100.0f);
+        obj.cameraZoom = std::clamp(parseOptFloat(chunk, "\"camZoom\":", 0.0f), -100.0f, 100.0f);
 
         std::vector<float> rawVerts;
         std::vector<uint32_t> rawIdx;

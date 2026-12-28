@@ -103,7 +103,8 @@ struct SceneObject {
     bool smoothShading = false;  // Flat vs Smooth vertex normals
     int lightType = 0;           // 0=Point (default, no cone), 1=Sun, 2=Spot
     float lightIntensity = 1.2f; // 0.0..4.0
-    float cameraFov = 48.0f;     // 20.0..100.0 deg
+    float cameraFov = 48.0f;     // 0.0..100.0 %
+    float cameraZoom = 0.0f;     // -100.0..+100.0 (0 = neutral)
 
     // Phase 1.10: 3D Ground Reference Image Plane RGBA Texture Data
     int textureWidth = 0;

@@ -1,6 +1,21 @@
 package com.gamemaster4x.forge3d.ui
 
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
+import android.view.Surface
+import android.view.TextureView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +33,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -126,7 +150,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.13.4",
+                            "Mobile 3D Studio · Phase 1.13.5",
                             color = ForgeColors.TextSecondary,
                             fontSize = 10.sp
                         )
@@ -197,46 +221,12 @@ fun HomeScreen(
             when (activeTab) {
                 HomeTab.PROJECTS -> {
                     if (projects.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(ForgeColors.PanelDark.copy(alpha = 0.6f))
-                                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                AssetPreview3D(typeId = 0, size = 60.dp)
-                                Text(
-                                    "No 3D Projects Yet",
-                                    color = ForgeColors.TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    "Create a new project or restore an existing .F3D / .OBJ / .STL file.",
-                                    color = ForgeColors.TextSecondary,
-                                    fontSize = 12.sp
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(ForgeColors.BlenderOrange)
-                                            .clickable { showCreateModal = true }
-                                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        ForgeIcon(ForgeIconType.ADD, Color.White, 16.dp)
-                                        Text("Create First Project", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
+                        ModernSciFiHeroCard(
+                            onCreateFirst = { showCreateModal = true },
+                            onImportModel = { onRequestRestoreBackup() },
+                            onQuickBlankScene = { onCreateProject(onRefreshSuggestedName(), -1) },
+                            onQuickPrimitives = { showCreateModal = true }
+                        )
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 158.dp),
@@ -842,4 +832,426 @@ private fun CreateNewProjectModal(
 
 private fun formatDateShort(epochMs: Long): String {
     return SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
+}
+
+
+@Composable
+private fun ModernSciFiHeroCard(
+    onCreateFirst: () -> Unit,
+    onImportModel: () -> Unit,
+    onQuickBlankScene: () -> Unit,
+    onQuickPrimitives: () -> Unit
+) {
+    val context = LocalContext.current
+    var sfxEnabled by remember { mutableStateOf(true) }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    // Entrance animation for hero title & buttons
+    val enterAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing))
+    }
+
+    // Continuous real glowing light & scanline animation
+    val infinite = rememberInfiniteTransition(label = "sciFiHeroGlow")
+    val glowPulse by infinite.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowPulse"
+    )
+    val scanPos by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "scanPos"
+    )
+    val eqWave by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283185f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "eqWave"
+    )
+
+    // Sync SFX ON/OFF toggle directly with MediaPlayer play/pause + audio volume
+    LaunchedEffect(sfxEnabled, mediaPlayerRef) {
+        val mp = mediaPlayerRef ?: return@LaunchedEffect
+        try {
+            if (sfxEnabled) {
+                mp.setVolume(0.85f, 0.85f)
+                if (!mp.isPlaying) mp.start()
+            } else {
+                mp.setVolume(0f, 0f)
+                if (mp.isPlaying) mp.pause()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                mediaPlayerRef?.stop()
+                mediaPlayerRef?.release()
+            } catch (_: Throwable) {}
+            mediaPlayerRef = null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF0C0E13))
+    ) {
+        // 1. Full-Bleed CenterCrop Looping 3D Hero Video (fits every screen ratio cleanly)
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private fun applyCenterCrop(viewW: Int, viewH: Int, videoW: Int, videoH: Int) {
+                            if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+                            val viewRatio = viewW.toFloat() / viewH.toFloat()
+                            val videoRatio = videoW.toFloat() / videoH.toFloat()
+                            val scaleX: Float
+                            val scaleY: Float
+                            if (videoRatio > viewRatio) {
+                                scaleX = videoRatio / viewRatio
+                                scaleY = 1f
+                            } else {
+                                scaleX = 1f
+                                scaleY = viewRatio / videoRatio
+                            }
+                            val m = Matrix()
+                            m.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+                            setTransform(m)
+                        }
+
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            try {
+                                val mp = MediaPlayer()
+                                val uri = Uri.parse("android.resource://${ctx.packageName}/${com.gamemaster4x.forge3d.R.raw.home_hero_loop}")
+                                mp.setDataSource(ctx, uri)
+                                mp.setSurface(Surface(st))
+                                mp.isLooping = true
+                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                    applyCenterCrop(width, height, vw, vh)
+                                }
+                                mp.setOnPreparedListener { player ->
+                                    applyCenterCrop(width, height, player.videoWidth, player.videoHeight)
+                                    if (sfxEnabled) {
+                                        player.setVolume(0.85f, 0.85f)
+                                        player.start()
+                                    } else {
+                                        player.setVolume(0f, 0f)
+                                        player.seekTo(1200)
+                                    }
+                                }
+                                mp.prepareAsync()
+                                mediaPlayerRef = mp
+                            } catch (_: Throwable) {}
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            mediaPlayerRef?.let { mp ->
+                                applyCenterCrop(w, h, mp.videoWidth, mp.videoHeight)
+                            }
+                        }
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            try {
+                                mediaPlayerRef?.stop()
+                                mediaPlayerRef?.release()
+                            } catch (_: Throwable) {}
+                            mediaPlayerRef = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 2. Smooth Left-Side Dark Gradient Scrim for Razor-Sharp UI Legibility
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color(0xF00B0D12),
+                        0.34f to Color(0xD80C0E14),
+                        0.58f to Color(0x550C0E14),
+                        1.0f to Color(0x180C0E14)
+                    )
+                )
+        )
+
+        // 3. Real Multi-Layered Glowing Sci-Fi Frame (Zero tiny ruler lines!)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val ch = 18.dp.toPx()
+            val inset = 6.dp.toPx()
+            val arm = 36.dp.toPx()
+            val orange = Color(0xFFFF8C2E)
+            val glowAlpha = if (sfxEnabled) glowPulse else 0.35f
+
+            // Clean chamfered outer frame path
+            val framePath = Path().apply {
+                moveTo(inset + ch, inset)
+                lineTo(w - inset - ch, inset)
+                lineTo(w - inset, inset + ch)
+                lineTo(w - inset, h - inset - ch)
+                lineTo(w - inset - ch, h - inset)
+                lineTo(inset + ch, h - inset)
+                lineTo(inset, h - inset - ch)
+                lineTo(inset, inset + ch)
+                close()
+            }
+            // Subtle outer titanium glow + crisp border
+            drawPath(framePath, orange.copy(alpha = 0.08f * glowAlpha), style = Stroke(width = 7.dp.toPx(), join = StrokeJoin.Miter))
+            drawPath(framePath, Color(0x55FFFFFF), style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Miter))
+
+            // 4 Real Glowing Chamfered Corner Brackets (multi-pass bloom glow!)
+            val corners = listOf(
+                Path().apply {
+                    moveTo(inset, inset + ch + arm)
+                    lineTo(inset, inset + ch)
+                    lineTo(inset + ch, inset)
+                    lineTo(inset + ch + arm, inset)
+                },
+                Path().apply {
+                    moveTo(w - inset - ch - arm, inset)
+                    lineTo(w - inset - ch, inset)
+                    lineTo(w - inset, inset + ch)
+                    lineTo(w - inset, inset + ch + arm)
+                },
+                Path().apply {
+                    moveTo(inset, h - inset - ch - arm)
+                    lineTo(inset, h - inset - ch)
+                    lineTo(inset + ch, h - inset)
+                    lineTo(inset + ch + arm, h - inset)
+                },
+                Path().apply {
+                    moveTo(w - inset - ch - arm, h - inset)
+                    lineTo(w - inset - ch, h - inset)
+                    lineTo(w - inset, h - inset - ch)
+                    lineTo(w - inset, h - inset - ch - arm)
+                }
+            )
+            corners.forEach { p ->
+                drawPath(p, orange.copy(alpha = 0.14f * glowAlpha), style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(p, orange.copy(alpha = 0.30f * glowAlpha), style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(p, orange.copy(alpha = 0.96f * glowAlpha), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+
+            // Smooth gliding glowing orange scanline along bottom rail
+            if (sfxEnabled) {
+                val railStart = inset + ch + 20.dp.toPx()
+                val railEnd = w * 0.62f
+                val segW = 72.dp.toPx()
+                val cx = railStart + (railEnd - railStart) * scanPos
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, orange.copy(alpha = 0.35f), orange, Color.Transparent),
+                        startX = cx - segW,
+                        endX = cx + segW
+                    ),
+                    start = Offset((cx - segW).coerceAtLeast(railStart), h - inset),
+                    end = Offset((cx + segW).coerceAtMost(railEnd), h - inset),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // 4. Clean Animated Left-Side Foreground UI (Zero junk text!)
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth(0.56f)
+                .padding(start = 28.dp, end = 16.dp, top = 18.dp, bottom = 18.dp)
+                .alpha(enterAnim.value)
+                .offset(y = ((1f - enterAnim.value) * 14f).dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Create your first 3D world.",
+                color = Color.White,
+                fontSize = 24.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Model, shade, and animate in real time — or import .GLB, .OBJ, .STL, .ZIP & .F3D.",
+                color = Color(0xFFC2C8D4),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Animated Glowing Primary CTA Button
+                val ctaScale = 0.99f + 0.015f * glowPulse
+                Row(
+                    modifier = Modifier
+                        .scale(if (sfxEnabled) ctaScale else 1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFFFF8C2E), Color(0xFFFF6E1A))
+                            )
+                        )
+                        .border(
+                            width = 1.2.dp,
+                            color = Color(0xFFFFC178).copy(alpha = 0.55f * glowPulse),
+                            shape = RoundedCornerShape(11.dp)
+                        )
+                        .clickable { onCreateFirst() }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.ADD, Color.White, 16.dp)
+                    Text(
+                        "Create First Project",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                // Secondary Sleek Glass Import Button
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color(0xCC1B1E27))
+                        .border(
+                            width = 1.dp,
+                            color = Color(0x55FFFFFF),
+                            shape = RoundedCornerShape(11.dp)
+                        )
+                        .clickable { onImportModel() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.IMPORT, Color.White, 15.dp)
+                    Text(
+                        "Import 3D Model",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Compact Quick-Start Chips
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeroQuickChip("Blank Scene", ForgeIconType.WIREFRAME, onQuickBlankScene)
+                HeroQuickChip("3D Primitives", ForgeIconType.OBJECT_PROPS, onQuickPrimitives)
+                HeroQuickChip("Import .GLB / .ZIP", ForgeIconType.IMPORT, onImportModel)
+            }
+        }
+
+        // 5. Bottom-Right Angled Sci-Fi Dock — Workable SFX ON / OFF Toggle (Starts/Pauses Video + Audio)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 12.dp)
+                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 12.dp))
+                .background(Color(0xE810131A))
+                .border(
+                    width = 1.2.dp,
+                    color = if (sfxEnabled) ForgeColors.BlenderOrange.copy(alpha = 0.85f * glowPulse) else Color(0x5598A2B3),
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 12.dp)
+                )
+                .clickable { sfxEnabled = !sfxEnabled }
+                .padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Live animated equalizer bars when SFX ON
+                Canvas(modifier = Modifier.size(width = 18.dp, height = 14.dp)) {
+                    val bars = 4
+                    val bw = 2.5.dp.toPx()
+                    val gap = (size.width - bars * bw) / (bars - 1)
+                    val col = if (sfxEnabled) Color(0xFFFF8C2E) else Color(0xFF6B7280)
+                    for (i in 0 until bars) {
+                        val frac = if (sfxEnabled) {
+                            (0.28f + 0.72f * (0.5f + 0.5f * kotlin.math.sin(eqWave + i * 1.35f).toFloat()))
+                        } else {
+                            0.22f
+                        }
+                        val bh = size.height * frac
+                        val x = i * (bw + gap)
+                        val y = (size.height - bh) / 2f
+                        drawLine(col, Offset(x + bw / 2f, y), Offset(x + bw / 2f, y + bh), bw, StrokeCap.Round)
+                    }
+                }
+                Text(
+                    text = if (sfxEnabled) "SFX ON" else "SFX OFF",
+                    color = if (sfxEnabled) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroQuickChip(
+    label: String,
+    icon: ForgeIconType,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xB8171A22))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        ForgeIcon(icon, Color(0xFFD0D6E2), 13.dp)
+        Text(
+            text = label,
+            color = Color(0xFFD0D6E2),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }

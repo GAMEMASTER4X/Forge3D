@@ -85,6 +85,9 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setObjectLight
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setCameraFov(JNIEnv*, jobject, jint id, jfloat fov) {
     engine().setCameraFov(id, fov);
 }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setCameraZoom(JNIEnv*, jobject, jint id, jfloat zoom) {
+    engine().setCameraZoom(id, zoom);
+}
 
 
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setAppMode(JNIEnv*, jobject, jint mode) { engine().setAppMode(mode); }

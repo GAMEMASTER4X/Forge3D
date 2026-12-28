@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
@@ -262,9 +265,13 @@ fun ForgeStudioScreen(
 
     val sel = snapshot.selectedObject
     val inCameraView = snapshot.activeCameraId > 0
-    var cameraAspectIdx by remember { mutableIntStateOf(0) } // 0=16:9, 1=9:16, 2=1:1, 3=4:3
+    var cameraAspectIdx by remember { mutableIntStateOf(0) } // 0=16:9, 1=9:16, 2=1:1, 3=4:3, 4=Custom
+    var cameraCustomW by remember { mutableIntStateOf(21) }
+    var cameraCustomH by remember { mutableIntStateOf(9) }
+    var showCustomRatioDialog by remember { mutableStateOf(false) }
     var cameraShowGrid by remember { mutableStateOf(false) }
     var showCameraLensPopover by remember { mutableStateOf(false) }
+    var camNumericEditTarget by remember { mutableStateOf<Triple<Int, Boolean, Int>?>(null) } // (camId, isZoom, initialVal)
     val density = LocalDensity.current
 
     fun triggerCleanRenderPng() {
@@ -274,6 +281,7 @@ fun ForgeStudioScreen(
             1 -> 9f / 16f
             2 -> 1f
             3 -> 4f / 3f
+            4 -> cameraCustomW.coerceAtLeast(1).toFloat() / cameraCustomH.coerceAtLeast(1).toFloat()
             else -> 16f / 9f
         }
         val safeTopPx = with(density) { 52.dp.toPx() }
@@ -335,12 +343,14 @@ fun ForgeStudioScreen(
                 1 -> 9f / 16f
                 2 -> 1f
                 3 -> 4f / 3f
+                4 -> cameraCustomW.coerceAtLeast(1).toFloat() / cameraCustomH.coerceAtLeast(1).toFloat()
                 else -> 16f / 9f
             }
             val ratioLabel = when (cameraAspectIdx) {
                 1 -> "9:16"
                 2 -> "1:1"
                 3 -> "4:3"
+                4 -> "${cameraCustomW}:${cameraCustomH}"
                 else -> "16:9"
             }
             val activeCam = snapshot.activeCamera
@@ -451,7 +461,7 @@ fun ForgeStudioScreen(
             ) {
                 ForgeIcon(ForgeIconType.SCENE_CAMERA, ForgeColors.BlenderOrange, 15.dp)
                 Text(
-                    "FOV ${(activeCam?.cameraFov ?: 48f).toInt()}° · $ratioLabel",
+                    "FOV ${(activeCam?.cameraFov ?: 48f).toInt()}% · $ratioLabel",
                     color = ForgeColors.TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -473,41 +483,57 @@ fun ForgeStudioScreen(
                 )
             }
 
-            // Floating Compact Camera Lens Popover
+            // Floating Compact Camera Lens Popover (FOV 0..100% + Center-Zero Zoom -100..+100 + Custom Natural Ratio)
             if (showCameraLensPopover && activeCam != null) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = 12.dp, top = 48.dp)
-                        .width(220.dp)
+                        .width(262.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(ForgeColors.PanelDark.copy(alpha = 0.96f))
                         .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
                         .blockViewportTouch()
+                        .verticalScroll(rememberScrollState())
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Camera Lens (FOV)", color = ForgeColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("${activeCam.cameraFov.toInt()}°", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Slider(
-                        value = activeCam.cameraFov.coerceIn(20f, 95f),
+                    CameraCapsuleStepper(
+                        label = "FOV",
+                        value = activeCam.cameraFov.coerceIn(0f, 100f),
+                        minVal = 0f,
+                        maxVal = 100f,
+                        step = 5f,
+                        centerZero = false,
+                        valueText = "${activeCam.cameraFov.coerceIn(0f, 100f).toInt()}%",
                         onValueChange = { fov ->
-                            NativeEngine.setCameraFov(activeCam.id, fov)
+                            NativeEngine.setCameraFov(activeCam.id, fov.coerceIn(0f, 100f))
                             refresh()
                             viewportRef?.requestRender()
                         },
-                        valueRange = 20f..95f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ForgeColors.BlenderOrange,
-                            activeTrackColor = ForgeColors.BlenderOrange
-                        ),
-                        modifier = Modifier.height(26.dp)
+                        onCenterTap = {
+                            camNumericEditTarget = Triple(activeCam.id, false, activeCam.cameraFov.coerceIn(0f, 100f).toInt())
+                        }
+                    )
+                    CameraCapsuleStepper(
+                        label = "Zoom",
+                        value = activeCam.cameraZoom.coerceIn(-100f, 100f),
+                        minVal = -100f,
+                        maxVal = 100f,
+                        step = 5f,
+                        centerZero = true,
+                        valueText = run {
+                            val z = activeCam.cameraZoom.coerceIn(-100f, 100f).toInt()
+                            if (z > 0) "+$z" else "$z"
+                        },
+                        onValueChange = { z ->
+                            NativeEngine.setCameraZoom(activeCam.id, z.coerceIn(-100f, 100f))
+                            refresh()
+                            viewportRef?.requestRender()
+                        },
+                        onCenterTap = {
+                            camNumericEditTarget = Triple(activeCam.id, true, activeCam.cameraZoom.coerceIn(-100f, 100f).toInt())
+                        }
                     )
                     Text("Frame Ratio", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -522,9 +548,36 @@ fun ForgeStudioScreen(
                                     .padding(vertical = 5.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(lbl, color = if (selR) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(lbl, color = if (selR) Color.White else ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
+                    }
+                    // Custom Natural-Number Aspect Ratio Button
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (cameraAspectIdx == 4) ForgeColors.BlenderOrange else Color(0xFF22252D))
+                            .border(1.dp, if (cameraAspectIdx == 4) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                            .clickable { showCustomRatioDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Custom Ratio",
+                            color = if (cameraAspectIdx == 4) Color.White else ForgeColors.TextPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            "${cameraCustomW}:${cameraCustomH}",
+                            color = if (cameraAspectIdx == 4) Color.White else ForgeColors.BlenderOrange,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                     Row(
                         modifier = Modifier
@@ -543,10 +596,10 @@ fun ForgeStudioScreen(
                 }
             }
 
-            // Camera Control 3 (Bottom-Left): Quick Optical Zoom In / Out Capsule (FOV)
+            // Camera Control 3 (Bottom-Left): Quick Zoom In / Out Capsule (-100..+100, center 0)
             if (activeCam != null) {
-                val curFov = activeCam.cameraFov.coerceIn(20f, 95f)
-                val zoomFactor = 48f / curFov
+                val curZoom = activeCam.cameraZoom.coerceIn(-100f, 100f)
+                val zInt = curZoom.toInt()
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -565,7 +618,7 @@ fun ForgeStudioScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xFF23252C))
                             .clickable {
-                                NativeEngine.setCameraFov(activeCam.id, (curFov + 5f).coerceIn(20f, 95f))
+                                NativeEngine.setCameraZoom(activeCam.id, (curZoom - 10f).coerceIn(-100f, 100f))
                                 refresh()
                                 viewportRef?.requestRender()
                             },
@@ -577,19 +630,18 @@ fun ForgeStudioScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                NativeEngine.setCameraFov(activeCam.id, 48f)
-                                refresh()
-                                viewportRef?.requestRender()
+                                camNumericEditTarget = Triple(activeCam.id, true, zInt)
                             }
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            String.format(Locale.US, "%.1f×", zoomFactor),
+                            if (zInt > 0) "Zoom +$zInt" else "Zoom $zInt",
                             color = ForgeColors.BlenderOrange,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Box(
@@ -598,7 +650,7 @@ fun ForgeStudioScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xFF23252C))
                             .clickable {
-                                NativeEngine.setCameraFov(activeCam.id, (curFov - 5f).coerceIn(20f, 95f))
+                                NativeEngine.setCameraZoom(activeCam.id, (curZoom + 10f).coerceIn(-100f, 100f))
                                 refresh()
                                 viewportRef?.requestRender()
                             },
@@ -1231,11 +1283,43 @@ fun ForgeStudioScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                    LabeledSlider("Lens FOV", sel.cameraFov, 20f..90f, "${sel.cameraFov.toInt()}°") { fov ->
-                                        NativeEngine.setCameraFov(sel.id, fov)
-                                        viewportRef?.requestRender()
-                                        refresh()
-                                    }
+                                    CameraCapsuleStepper(
+                                        label = "FOV",
+                                        value = sel.cameraFov.coerceIn(0f, 100f),
+                                        minVal = 0f,
+                                        maxVal = 100f,
+                                        step = 5f,
+                                        centerZero = false,
+                                        valueText = "${sel.cameraFov.coerceIn(0f, 100f).toInt()}%",
+                                        onValueChange = { fov ->
+                                            NativeEngine.setCameraFov(sel.id, fov.coerceIn(0f, 100f))
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                        },
+                                        onCenterTap = {
+                                            camNumericEditTarget = Triple(sel.id, false, sel.cameraFov.coerceIn(0f, 100f).toInt())
+                                        }
+                                    )
+                                    CameraCapsuleStepper(
+                                        label = "Zoom",
+                                        value = sel.cameraZoom.coerceIn(-100f, 100f),
+                                        minVal = -100f,
+                                        maxVal = 100f,
+                                        step = 5f,
+                                        centerZero = true,
+                                        valueText = run {
+                                            val z = sel.cameraZoom.coerceIn(-100f, 100f).toInt()
+                                            if (z > 0) "+$z" else "$z"
+                                        },
+                                        onValueChange = { z ->
+                                            NativeEngine.setCameraZoom(sel.id, z.coerceIn(-100f, 100f))
+                                            viewportRef?.requestRender()
+                                            refresh()
+                                        },
+                                        onCenterTap = {
+                                            camNumericEditTarget = Triple(sel.id, true, sel.cameraZoom.coerceIn(-100f, 100f).toInt())
+                                        }
+                                    )
                                 } else if (sel.type == 2) {
                                     // Light Type Selector (Point = clean, no cone; Sun = rays; Spot = subtle cone)
                                     Row(
@@ -2849,6 +2933,43 @@ fun ForgeStudioScreen(
             }
         }
 
+        // 7B. Custom Aspect Ratio Dialog (Strict Natural Numbers Only: >= 1, No Decimals)
+        if (showCustomRatioDialog) {
+            CustomRatioNaturalDialog(
+                initialW = cameraCustomW,
+                initialH = cameraCustomH,
+                onDismiss = { showCustomRatioDialog = false },
+                onApply = { wVal, hVal ->
+                    cameraCustomW = wVal
+                    cameraCustomH = hVal
+                    cameraAspectIdx = 4
+                    showCustomRatioDialog = false
+                }
+            )
+        }
+
+        // 7C. Manual Numeric Input Dialog for Camera FOV (0..100) or Zoom (-100..+100)
+        camNumericEditTarget?.let { (camId, isZoom, initialVal) ->
+            CameraManualNumericDialog(
+                title = if (isZoom) "Camera Zoom (-100 to +100)" else "Camera FOV (0 to 100%)",
+                initialValue = initialVal,
+                minVal = if (isZoom) -100 else 0,
+                maxVal = 100,
+                allowNegative = isZoom,
+                onDismiss = { camNumericEditTarget = null },
+                onApply = { entered ->
+                    if (isZoom) {
+                        NativeEngine.setCameraZoom(camId, entered.toFloat())
+                    } else {
+                        NativeEngine.setCameraFov(camId, entered.toFloat())
+                    }
+                    refresh()
+                    viewportRef?.requestRender()
+                    camNumericEditTarget = null
+                }
+            )
+        }
+
         // 8. Bottom-Center Area: Live Gizmo Readout OR Sleek Phase 2 Timeline Dock Handle + Action Toast
         Column(
             modifier = Modifier
@@ -3539,7 +3660,7 @@ private fun CamerasModal(
                     ForgeIcon(ForgeIconType.SCENE_CAMERA, if (active) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
                     Text(cam.name, color = ForgeColors.TextPrimary, fontSize = 12.sp)
                 }
-                Text("${cam.cameraFov.toInt()}°", color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                Text("${cam.cameraFov.toInt()}%", color = ForgeColors.TextSecondary, fontSize = 11.sp)
             }
         }
 
@@ -3961,6 +4082,341 @@ private fun BlenderNavGizmo3D(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CameraCapsuleStepper(
+    label: String,
+    value: Float,
+    minVal: Float,
+    maxVal: Float,
+    step: Float,
+    centerZero: Boolean,
+    valueText: String,
+    onValueChange: (Float) -> Unit,
+    onCenterTap: () -> Unit
+) {
+    val currentVal by rememberUpdatedState(value)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            color = ForgeColors.TextPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xFF23252C))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                    .clickable { onValueChange((currentVal - step).coerceIn(minVal, maxVal)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("−", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1A1C22))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
+                    .pointerInput(minVal, maxVal) {
+                        detectTapGestures(onTap = { onCenterTap() })
+                    }
+                    .pointerInput(minVal, maxVal) {
+                        detectHorizontalDragGestures { change, dragAmount ->
+                            change.consume()
+                            val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            val delta = (dragAmount / widthPx) * (maxVal - minVal)
+                            onValueChange((currentVal + delta).coerceIn(minVal, maxVal))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (centerZero) {
+                        val half = w / 2f
+                        val norm = (value / maxVal).coerceIn(-1f, 1f)
+                        if (norm > 0f) {
+                            drawRect(
+                                color = Color(0xCCFF8C2E),
+                                topLeft = Offset(half, 0f),
+                                size = Size(half * norm, h)
+                            )
+                        } else if (norm < 0f) {
+                            val fw = half * (-norm)
+                            drawRect(
+                                color = Color(0xCCFF8C2E),
+                                topLeft = Offset(half - fw, 0f),
+                                size = Size(fw, h)
+                            )
+                        }
+                        drawLine(
+                            color = Color(0xCCFFFFFF),
+                            start = Offset(half, 2.dp.toPx()),
+                            end = Offset(half, h - 2.dp.toPx()),
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    } else {
+                        val frac = ((value - minVal) / (maxVal - minVal)).coerceIn(0f, 1f)
+                        drawRect(
+                            color = Color(0xCCFF8C2E),
+                            topLeft = Offset(0f, 0f),
+                            size = Size(w * frac, h)
+                        )
+                    }
+                }
+                Text(
+                    text = valueText,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xFF23252C))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                    .clickable { onValueChange((currentVal + step).coerceIn(minVal, maxVal)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomRatioNaturalDialog(
+    initialW: Int,
+    initialH: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int, Int) -> Unit
+) {
+    var wText by remember { mutableStateOf(initialW.toString()) }
+    var hText by remember { mutableStateOf(initialH.toString()) }
+    val parsedW = wText.toIntOrNull()
+    val parsedH = hText.toIntOrNull()
+    val valid = parsedW != null && parsedH != null && parsedW >= 1 && parsedH >= 1
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(270.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(ForgeColors.PanelDark)
+                .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Custom Aspect Ratio", color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Enter natural numbers only (no decimals, e.g. 21 : 9)",
+                color = ForgeColors.TextSecondary,
+                fontSize = 10.sp
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF1A1C22))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = wText,
+                        onValueChange = { s -> wText = s.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(":", color = ForgeColors.BlenderOrange, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF1A1C22))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = hText,
+                        onValueChange = { s -> hText = s.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF23252C))
+                        .clickable { onDismiss() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Cancel", color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (valid) ForgeColors.BlenderOrange else Color(0xFF3A3D45))
+                        .clickable(enabled = valid) {
+                            if (parsedW != null && parsedH != null) onApply(parsedW, parsedH)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Apply", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraManualNumericDialog(
+    title: String,
+    initialValue: Int,
+    minVal: Int,
+    maxVal: Int,
+    allowNegative: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit
+) {
+    var text by remember { mutableStateOf(initialValue.toString()) }
+    val parsed = text.toIntOrNull()
+    val valid = parsed != null && parsed in minVal..maxVal
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(250.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(ForgeColors.PanelDark)
+                .border(1.dp, ForgeColors.BlenderOrange, RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF1A1C22))
+                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { raw ->
+                        val cleaned = buildString {
+                            raw.forEachIndexed { idx, ch ->
+                                if (ch.isDigit()) append(ch)
+                                else if (allowNegative && ch == '-' && idx == 0 && isEmpty()) append(ch)
+                            }
+                        }.take(4)
+                        text = cleaned
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFF23252C))
+                        .clickable { onDismiss() }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Cancel", color = ForgeColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (valid) ForgeColors.BlenderOrange else Color(0xFF3A3D45))
+                        .clickable(enabled = valid) {
+                            if (parsed != null) onApply(parsed.coerceIn(minVal, maxVal))
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Set", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
