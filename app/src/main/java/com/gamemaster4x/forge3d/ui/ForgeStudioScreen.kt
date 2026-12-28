@@ -189,6 +189,7 @@ fun ForgeStudioScreen(
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
     var materialTab by remember { mutableIntStateOf(0) }
     var slotDropdownOpen by remember { mutableStateOf(false) }
+    var showMaterialPresets by remember { mutableStateOf(false) }
     var showAddColorRow by remember { mutableStateOf(false) }
     var customColorR by remember { mutableFloatStateOf(0.95f) }
     var customColorG by remember { mutableFloatStateOf(0.55f) }
@@ -1852,29 +1853,93 @@ fun ForgeStudioScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(7.dp))
-                                                    .background(if (snapshot.wireframeOverlay) ForgeColors.OrangeSoft else Color(0xFF23252C))
-                                                    .border(1.dp, if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                                                    .clickable {
-                                                        NativeEngine.setWireframeOverlay(!snapshot.wireframeOverlay)
-                                                        viewportRef?.requestRender()
-                                                        refresh()
-                                                    }
+                                                    .background(if (showMaterialPresets) ForgeColors.OrangeSoft else Color(0xFF23252C))
+                                                    .border(1.dp, if (showMaterialPresets) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                                    .clickable { showMaterialPresets = !showMaterialPresets }
                                                     .padding(vertical = 5.dp),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 ForgeIcon(
-                                                    ForgeIconType.WIREFRAME_OVERLAY,
-                                                    if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                                    ForgeIconType.TOOLS,
+                                                    if (showMaterialPresets) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
                                                     12.dp
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    "Wire",
-                                                    color = if (snapshot.wireframeOverlay) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
+                                                    "Presets",
+                                                    color = if (showMaterialPresets) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
+                                            }
+                                        }
+
+                                        if (showMaterialPresets) {
+                                            val presets: List<Triple<String, Color, () -> Unit>> = listOf(
+                                                Triple("Clay", Color(0xFFC27352), {
+                                                    pushSlot(r = 0.76f, g = 0.45f, b = 0.32f, metal = 0.0f, rough = 0.82f, emit = 0.0f, op = 1.0f, alphaMode = 0, ds = false)
+                                                }),
+                                                Triple("Glass", Color(0xFF9ADDF5), {
+                                                    pushSlot(r = 0.80f, g = 0.92f, b = 0.98f, metal = 0.15f, rough = 0.08f, emit = 0.0f, op = 0.30f, alphaMode = 2, ds = true)
+                                                }),
+                                                Triple("Gold", Color(0xFFF5C447), {
+                                                    pushSlot(r = 0.96f, g = 0.77f, b = 0.28f, metal = 0.96f, rough = 0.22f, emit = 0.0f, op = 1.0f, alphaMode = 0, ds = false)
+                                                }),
+                                                Triple("Chrome", Color(0xFFE5EAF2), {
+                                                    pushSlot(r = 0.90f, g = 0.92f, b = 0.95f, metal = 1.0f, rough = 0.08f, emit = 0.0f, op = 1.0f, alphaMode = 0, ds = false)
+                                                }),
+                                                Triple("Neon", Color(0xFF2EEBFF), {
+                                                    pushSlot(r = 0.18f, g = 0.92f, b = 1.0f, metal = 0.05f, rough = 0.25f, emit = 1.65f, op = 1.0f, alphaMode = 0, ds = false)
+                                                }),
+                                                Triple("Reset", Color(0xFFB8BDC7), {
+                                                    pushSlot(r = 0.72f, g = 0.74f, b = 0.78f, metal = 0.05f, rough = 0.45f, emit = 0.0f, op = 1.0f, alphaMode = 0, ds = false)
+                                                })
+                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF17191E))
+                                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                                    .padding(5.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                presets.chunked(3).forEach { rowItems ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        rowItems.forEach { (label, swatch, applyPreset) ->
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .background(Color(0xFF23252C))
+                                                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(6.dp))
+                                                                    .clickable { applyPreset() }
+                                                                    .padding(horizontal = 4.dp, vertical = 5.dp),
+                                                                horizontalArrangement = Arrangement.Center,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(7.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(swatch)
+                                                                )
+                                                                Spacer(Modifier.width(3.dp))
+                                                                Text(
+                                                                    label,
+                                                                    color = ForgeColors.TextPrimary,
+                                                                    fontSize = 9.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

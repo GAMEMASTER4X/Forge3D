@@ -17,6 +17,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.gamemaster4x.forge3d.data.ForgeProject
+import com.gamemaster4x.forge3d.data.ModelImporter
 import com.gamemaster4x.forge3d.data.ProjectRepository
 import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
 import com.gamemaster4x.forge3d.ui.HomeScreen
@@ -226,23 +227,17 @@ class MainActivity : ComponentActivity() {
                 NativeEngine.resetScene(-1)
             }
 
-            val ok: Boolean = when (ext) {
-                "obj" -> NativeEngine.importOBJ(bytes.toString(Charsets.UTF_8), baseName) >= 0
-                "stl" -> NativeEngine.importSTL(bytes, baseName) >= 0
-                "f3d", "json" -> NativeEngine.loadF3D(bytes.toString(Charsets.UTF_8))
-                else -> {
-                    val text = bytes.toString(Charsets.UTF_8)
-                    when {
-                        text.trimStart().startsWith("{") -> NativeEngine.loadF3D(text)
-                        text.contains("\nv ") || text.startsWith("v ") -> NativeEngine.importOBJ(text, baseName) >= 0
-                        else -> NativeEngine.importSTL(bytes, baseName) >= 0
-                    }
-                }
-            }
-
-            if (!ok) {
-                Toast.makeText(this, "Unsupported or invalid 3D file (.obj / .stl / .f3d).", Toast.LENGTH_LONG).show()
+            val result = ModelImporter.importBytes(fileName, bytes)
+            if (!result.success) {
+                Toast.makeText(
+                    this,
+                    "Unsupported or invalid 3D file (.glb / .gltf / .zip / .obj / .stl / .ply / .f3d).",
+                    Toast.LENGTH_LONG
+                ).show()
                 return
+            }
+            result.thumbnails.forEach { (key, bmp) ->
+                onPbrMapLoaded?.invoke(key, bmp)
             }
 
             val snap = NativeEngine.fetchSnapshot()
@@ -260,7 +255,8 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Opened $projName!", Toast.LENGTH_SHORT).show()
             } else {
                 onSceneImported?.invoke(null)
-                Toast.makeText(this, "Imported $fileName!", Toast.LENGTH_SHORT).show()
+                val suffix = if (result.summary.isNotBlank()) " (${result.summary})" else ""
+                Toast.makeText(this, "Imported $fileName$suffix", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_LONG).show()

@@ -206,4 +206,75 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_clearMaterialS
     engine().clearMaterialSlotTexture(slotIndex, mapType);
 }
 
+
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_beginImportedMesh(
+    JNIEnv* env, jobject, jstring name,
+    jfloat px, jfloat py, jfloat pz,
+    jfloat rx, jfloat ry, jfloat rz,
+    jfloat sx, jfloat sy, jfloat sz,
+    jfloatArray vertsArr, jintArray idxArr, jintArray subArr
+) {
+    if (!vertsArr || !idxArr) return -1;
+    const char* c = name ? env->GetStringUTFChars(name, nullptr) : "";
+    std::string s(c ? c : "");
+    if (name && c) env->ReleaseStringUTFChars(name, c);
+
+    jsize vLen = env->GetArrayLength(vertsArr);
+    jsize iLen = env->GetArrayLength(idxArr);
+    if (vLen < 8 || iLen < 3) return -1;
+    jfloat* vPtr = env->GetFloatArrayElements(vertsArr, nullptr);
+    jint* iPtr = env->GetIntArrayElements(idxArr, nullptr);
+    std::vector<uint32_t> uIdx(static_cast<size_t>(iLen));
+    for (jsize k = 0; k < iLen; ++k) uIdx[static_cast<size_t>(k)] = static_cast<uint32_t>(std::max(0, iPtr[k]));
+
+    std::vector<int> subs;
+    int subCount = 0;
+    if (subArr) {
+        jsize sLen = env->GetArrayLength(subArr);
+        subCount = static_cast<int>(sLen / 3);
+        if (subCount > 0) {
+            jint* sPtr = env->GetIntArrayElements(subArr, nullptr);
+            subs.assign(sPtr, sPtr + subCount * 3);
+            env->ReleaseIntArrayElements(subArr, sPtr, JNI_ABORT);
+        }
+    }
+
+    int res = engine().beginImportedMesh(
+        s, px, py, pz, rx, ry, rz, sx, sy, sz,
+        vPtr, static_cast<int>(vLen / 8),
+        uIdx.data(), static_cast<int>(iLen),
+        subs.empty() ? nullptr : subs.data(), subCount
+    );
+    env->ReleaseFloatArrayElements(vertsArr, vPtr, JNI_ABORT);
+    env->ReleaseIntArrayElements(idxArr, iPtr, JNI_ABORT);
+    return res;
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setImportedMaterialSlot(
+    JNIEnv* env, jobject, jint objId, jint slotIndex, jstring name,
+    jfloat r, jfloat g, jfloat b,
+    jfloat metallic, jfloat roughness, jfloat emission, jfloat opacity,
+    jint alphaMode, jboolean doubleSided, jfloat normalStrength
+) {
+    const char* c = name ? env->GetStringUTFChars(name, nullptr) : "";
+    std::string s(c ? c : "");
+    if (name && c) env->ReleaseStringUTFChars(name, c);
+    engine().setImportedMaterialSlot(
+        objId, slotIndex, s, r, g, b, metallic, roughness, emission, opacity,
+        alphaMode, doubleSided == JNI_TRUE, normalStrength
+    );
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setImportedMaterialTexture(
+    JNIEnv* env, jobject, jint objId, jint slotIndex, jint mapType,
+    jint width, jint height, jbyteArray rgbaArr
+) {
+    if (!rgbaArr || width <= 0 || height <= 0) return;
+    jsize len = env->GetArrayLength(rgbaArr);
+    if (static_cast<size_t>(len) < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) return;
+    jbyte* ptr = env->GetByteArrayElements(rgbaArr, nullptr);
+    if (ptr) {
+        engine().setImportedMaterialTexture(objId, slotIndex, mapType, width, height, reinterpret_cast<const uint8_t*>(ptr));
+        env->ReleaseByteArrayElements(rgbaArr, ptr, JNI_ABORT);
+    }
+}
+
 } // extern "C"

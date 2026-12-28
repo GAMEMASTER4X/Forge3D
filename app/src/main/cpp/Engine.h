@@ -42,6 +42,20 @@ public:
     int addImagePlane(const uint8_t* rgba, int imgW, int imgH, const std::string& name);
     int importOBJ(const std::string& objText, const std::string& name);
     int importSTL(const uint8_t* data, size_t size, const std::string& name);
+    // Phase 1.13.5-part2: Universal Multi-Node / Multi-Material PBR Mesh Importer (GLB/GLTF/ZIP/OBJ+MTL/PLY)
+    int beginImportedMesh(const std::string& name,
+                          float px, float py, float pz,
+                          float rx, float ry, float rz,
+                          float sx, float sy, float sz,
+                          const float* interleavedVerts, int vertexCount,
+                          const uint32_t* indices, int indexCount,
+                          const int* subMeshTriples, int subMeshCount);
+    void setImportedMaterialSlot(int objId, int slotIndex, const std::string& name,
+                                 float r, float g, float b,
+                                 float metallic, float roughness, float emission, float opacity,
+                                 int alphaMode, bool doubleSided, float normalStrength);
+    void setImportedMaterialTexture(int objId, int slotIndex, int mapType,
+                                    int width, int height, const uint8_t* rgba);
     bool loadF3D(const std::string& jsonText);
     void renameObject(int id, const std::string& newName);
     void duplicateSelected();

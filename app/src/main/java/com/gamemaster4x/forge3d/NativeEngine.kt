@@ -108,6 +108,25 @@ object NativeEngine {
     external fun addImagePlane(rgba: ByteArray, width: Int, height: Int, name: String): Int
     external fun importOBJ(objText: String, name: String): Int
     external fun importSTL(data: ByteArray, name: String): Int
+    external fun beginImportedMesh(
+        name: String,
+        px: Float, py: Float, pz: Float,
+        rx: Float, ry: Float, rz: Float,
+        sx: Float, sy: Float, sz: Float,
+        interleavedVerts: FloatArray,
+        indices: IntArray,
+        subMeshTriples: IntArray
+    ): Int
+    external fun setImportedMaterialSlot(
+        objId: Int, slotIndex: Int, name: String,
+        r: Float, g: Float, b: Float,
+        metallic: Float, roughness: Float, emission: Float, opacity: Float,
+        alphaMode: Int, doubleSided: Boolean, normalStrength: Float
+    )
+    external fun setImportedMaterialTexture(
+        objId: Int, slotIndex: Int, mapType: Int,
+        width: Int, height: Int, rgba: ByteArray
+    )
     external fun loadF3D(jsonText: String): Boolean
     external fun renameObject(id: Int, newName: String)
 

@@ -12,8 +12,8 @@ android {
         applicationId = "com.gamemaster4x.forge3d"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.1.13.5-part1"
+        versionCode = 18
+        versionName = "0.1.13.5-part2"
 
         externalNativeBuild {
             cmake {

@@ -2233,6 +2233,109 @@ int ForgeEngine::importOBJ(const std::string& objText, const std::string& name) 
     return id;
 }
 
+int ForgeEngine::beginImportedMesh(const std::string& name,
+                                   float px, float py, float pz,
+                                   float rx, float ry, float rz,
+                                   float sx, float sy, float sz,
+                                   const float* interleavedVerts, int vertexCount,
+                                   const uint32_t* indices, int indexCount,
+                                   const int* subMeshTriples, int subMeshCount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!interleavedVerts || vertexCount <= 0 || !indices || indexCount <= 0) return -1;
+    pushUndoSnapshot();
+    SceneObject obj;
+    obj.id = nextId_++;
+    obj.objectType = 0;
+    obj.name = name.empty() ? ("Imported_" + std::to_string(obj.id)) : name;
+    obj.position = {px, py, pz};
+    obj.rotation = {wrapAngle360(rx), wrapAngle360(ry), wrapAngle360(rz)};
+    obj.scale = {
+        std::clamp(sx, 0.001f, 1000.0f),
+        std::clamp(sy, 0.001f, 1000.0f),
+        std::clamp(sz, 0.001f, 1000.0f)
+    };
+    obj.vertices.resize(static_cast<size_t>(vertexCount));
+    bool hasNormals = false;
+    for (int i = 0; i < vertexCount; ++i) {
+        const float* v = interleavedVerts + static_cast<size_t>(i) * 8;
+        obj.vertices[static_cast<size_t>(i)] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]};
+        if (std::abs(v[3]) + std::abs(v[4]) + std::abs(v[5]) > 1e-4f) hasNormals = true;
+    }
+    obj.indices.assign(indices, indices + indexCount);
+    if (!hasNormals) {
+        recomputeFlatNormals(obj);
+    }
+    if (subMeshTriples && subMeshCount > 0) {
+        obj.subMeshes.reserve(static_cast<size_t>(subMeshCount));
+        for (int s = 0; s < subMeshCount; ++s) {
+            uint32_t start = static_cast<uint32_t>(std::max(0, subMeshTriples[s * 3 + 0]));
+            uint32_t count = static_cast<uint32_t>(std::max(0, subMeshTriples[s * 3 + 1]));
+            int matIdx = std::max(0, subMeshTriples[s * 3 + 2]);
+            if (start + count <= obj.indices.size() && count > 0) {
+                obj.subMeshes.push_back({start, count, matIdx});
+            }
+        }
+    }
+    obj.ensureDefaultMaterial();
+    int id = obj.id;
+    objects_.push_back(std::move(obj));
+    selectedId_ = id;
+    return id;
+}
+
+void ForgeEngine::setImportedMaterialSlot(int objId, int slotIndex, const std::string& name,
+                                          float r, float g, float b,
+                                          float metallic, float roughness, float emission, float opacity,
+                                          int alphaMode, bool doubleSided, float normalStrength) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (slotIndex < 0 || slotIndex > 128) return;
+    for (auto& obj : objects_) {
+        if (obj.id == objId) {
+            if (static_cast<int>(obj.materials.size()) <= slotIndex) {
+                obj.materials.resize(static_cast<size_t>(slotIndex + 1));
+            }
+            auto& slot = obj.materials[static_cast<size_t>(slotIndex)];
+            slot.name = name.empty() ? ("Material " + std::to_string(slotIndex + 1)) : name;
+            slot.baseColor = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+            slot.metallic = std::clamp(metallic, 0.0f, 1.0f);
+            slot.roughness = std::clamp(roughness, 0.05f, 1.0f);
+            slot.emission = std::clamp(emission, 0.0f, 2.0f);
+            slot.opacity = std::clamp(opacity, 0.02f, 1.0f);
+            slot.alphaMode = std::clamp(alphaMode, 0, 2);
+            slot.doubleSided = doubleSided;
+            slot.normalStrength = std::clamp(normalStrength, 0.0f, 2.5f);
+            if (slotIndex == 0) {
+                obj.color = slot.baseColor;
+                obj.metallic = slot.metallic;
+                obj.roughness = slot.roughness;
+                obj.emission = slot.emission;
+                obj.alpha = slot.opacity;
+            }
+            return;
+        }
+    }
+}
+
+void ForgeEngine::setImportedMaterialTexture(int objId, int slotIndex, int mapType,
+                                             int width, int height, const uint8_t* rgba) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!rgba || width <= 0 || height <= 0 || mapType < 0 || mapType > 5 || slotIndex < 0 || slotIndex > 128) return;
+    for (auto& obj : objects_) {
+        if (obj.id == objId) {
+            if (static_cast<int>(obj.materials.size()) <= slotIndex) {
+                obj.materials.resize(static_cast<size_t>(slotIndex + 1));
+            }
+            auto& tex = obj.materials[static_cast<size_t>(slotIndex)].maps[mapType];
+            tex.width = width;
+            tex.height = height;
+            size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+            tex.rgba.assign(rgba, rgba + byteCount);
+            tex.version = nextTexVersion_++;
+            return;
+        }
+    }
+}
+
 int ForgeEngine::importSTL(const uint8_t* data, size_t size, const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex_);
     SceneObject obj;
