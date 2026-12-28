@@ -9,6 +9,46 @@ namespace forge {
 struct Vertex {
     float x, y, z;
     float nx, ny, nz;
+    float u = 0.0f, v = 0.0f;
+};
+
+struct PbrTextureData {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba;
+    uint64_t version = 0;
+};
+
+struct MaterialSlot {
+    std::string name = "Material";
+    Vec3 baseColor{0.72f, 0.74f, 0.78f};
+    float metallic = 0.05f;
+    float roughness = 0.45f;
+    float emission = 0.0f;
+    float opacity = 1.0f;
+    int alphaMode = 0;          // 0=Opaque, 1=Mask, 2=Blend
+    bool doubleSided = false;
+    float normalStrength = 1.0f;
+    float uvScaleX = 1.0f;
+    float uvScaleY = 1.0f;
+    float uvOffsetX = 0.0f;
+    float uvOffsetY = 0.0f;
+    // 0=Albedo, 1=Normal, 2=Roughness, 3=Metallic, 4=AO, 5=Emission
+    PbrTextureData maps[6];
+
+    int mapBitmask() const {
+        int mask = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (maps[i].width > 0 && maps[i].height > 0 && !maps[i].rgba.empty()) mask |= (1 << i);
+        }
+        return mask;
+    }
+};
+
+struct SubMesh {
+    uint32_t startIndex = 0;
+    uint32_t indexCount = 0;
+    int materialIndex = 0;
 };
 
 enum class PrimitiveType {
@@ -76,6 +116,28 @@ struct SceneObject {
     std::vector<Vec3> tracePoints;
     bool traceClosed = false;
 
+    // Phase 1.13.5: Multi-Material PBR Slots & Sub-Meshes
+    std::vector<MaterialSlot> materials;
+    std::vector<SubMesh> subMeshes;
+    int activeMaterialSlot = 0;
+
+    void ensureDefaultMaterial() {
+        if (materials.empty()) {
+            MaterialSlot slot;
+            slot.name = "Material 1";
+            slot.baseColor = color;
+            slot.metallic = metallic;
+            slot.roughness = roughness;
+            slot.emission = emission;
+            slot.opacity = alpha;
+            slot.alphaMode = (alpha < 0.99f) ? 2 : 0;
+            materials.push_back(std::move(slot));
+        }
+        if (activeMaterialSlot < 0 || activeMaterialSlot >= static_cast<int>(materials.size())) {
+            activeMaterialSlot = 0;
+        }
+    }
+
     Mat4 getModelMatrix() const {
         return Mat4::modelMatrix(position, rotation, scale);
     }
@@ -94,6 +156,7 @@ SceneObject createImagePlane(int id, const std::string& name, int imgW, int imgH
 
 void recomputeFlatNormals(SceneObject& obj);
 void recomputeSmoothNormals(SceneObject& obj);
+void ensureAutoUVs(SceneObject& obj);
 
 // Phase 1.13: Connected Coplanar Quad/Face Selector (never half-triangle!)
 std::vector<size_t> collectSelectedFaceTriangles(const SceneObject& obj);

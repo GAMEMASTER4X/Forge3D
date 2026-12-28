@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -52,6 +53,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -150,6 +153,9 @@ fun ForgeStudioScreen(
     projectName: String,
     sceneVersion: Int,
     onRequestImportImagePlane: () -> Unit,
+    pbrThumbnails: Map<String, Bitmap> = emptyMap(),
+    onRequestPickPbrMap: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onClearPbrMapThumb: (String) -> Unit = {},
     onBackHome: (Bitmap?) -> Unit,
     onRenameProject: (String) -> Unit,
     onSaveLocalNow: (Bitmap?) -> Unit,
@@ -181,7 +187,22 @@ fun ForgeStudioScreen(
     var traceRound by remember { mutableFloatStateOf(0.40f) }
     var traceSmooth by remember { mutableIntStateOf(1) }
     var transformTab by remember { mutableIntStateOf(0) }   // 0=Pos, 1=Rot, 2=Scl
-    var materialTab by remember { mutableIntStateOf(0) }    // 0=Color, 1=PBR, 2=Texture
+    var materialTab by remember { mutableIntStateOf(0) }
+    var slotDropdownOpen by remember { mutableStateOf(false) }
+    var showAddColorRow by remember { mutableStateOf(false) }
+    var customColorR by remember { mutableFloatStateOf(0.95f) }
+    var customColorG by remember { mutableFloatStateOf(0.55f) }
+    var customColorB by remember { mutableFloatStateOf(0.18f) }
+    val customPalette = remember {
+        mutableStateListOf(
+            Color(0xFFFFFFFF),
+            Color(0xFFB8BDC7),
+            Color(0xFF3E424B),
+            Color(0xFFF57C00),
+            Color(0xFFE53935),
+            Color(0xFF1E88E5)
+        )
+    }    // 0=Color, 1=PBR, 2=Texture
     var libraryTab by remember { mutableStateOf(AssetCategory.SHAPES_3D) }
 
     // Modifier UI parameters (kept local & responsive)
@@ -1518,22 +1539,41 @@ fun ForgeStudioScreen(
                         }
                     }
 
-                    // Phase 1.13.2: Smart 3-Tab Material Panel (Color | PBR | Texture) — same compact drawer size!
+                    // Phase 1.13.5: Redesigned 3-Tab Pro PBR Material Panel (Surface | Maps | Settings)
                     RightWindow.MATERIAL -> {
                         PanelHeader("Material") { rightWindow = RightWindow.NONE }
                         if (sel == null) {
                             Text("Select an object to edit its material.", color = ForgeColors.TextSecondary, fontSize = 11.sp)
                         } else {
-                            // Compact 3-Tab Selector
+                            val activeSlotIdx = sel.activeMaterialSlot
+                            val mat = sel.activeMaterial
+                            fun pushSlot(
+                                r: Float = mat.r, g: Float = mat.g, b: Float = mat.b,
+                                metal: Float = mat.metallic, rough: Float = mat.roughness,
+                                emit: Float = mat.emission, op: Float = mat.opacity,
+                                alphaMode: Int = mat.alphaMode, ds: Boolean = mat.doubleSided,
+                                nStr: Float = mat.normalStrength,
+                                uvSX: Float = mat.uvScaleX, uvSY: Float = mat.uvScaleY,
+                                uvOX: Float = mat.uvOffsetX, uvOY: Float = mat.uvOffsetY
+                            ) {
+                                NativeEngine.setMaterialSlotParams(
+                                    activeSlotIdx, r, g, b, metal, rough, emit, op,
+                                    alphaMode, ds, nStr, uvSX, uvSY, uvOX, uvOY
+                                )
+                                viewportRef?.requestRender()
+                                refresh()
+                            }
+
+                            // Compact 3-Tab Bar: Surface | Maps | Settings
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF191B20))
+                                    .background(Color(0xFF17191E))
                                     .padding(2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                listOf("Color", "PBR", "Texture").forEachIndexed { idx, lbl ->
+                                listOf("Surface", "Maps", "Settings").forEachIndexed { idx, lbl ->
                                     val active = materialTab == idx
                                     Box(
                                         modifier = Modifier
@@ -1541,7 +1581,7 @@ fun ForgeStudioScreen(
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
                                             .clickable { materialTab = idx }
-                                            .padding(vertical = 4.dp),
+                                            .padding(vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -1561,30 +1601,228 @@ fun ForgeStudioScreen(
                             ) {
                                 when (materialTab) {
                                     0 -> {
-                                        // Tab 0: 18 Color Swatches (3 rows x 6) + Smooth/Wire Toggles
-                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            kMaterialSwatches.chunked(6).forEach { rowCols ->
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    rowCols.forEach { col ->
+                                        // TAB 0: SURFACE — Material Slot Dropdown + Compact Rounded Color Dots (+ Add) + 4 Sliders + Flat/Wire
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF1A1C22))
+                                                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                                .clickable { slotDropdownOpen = !slotDropdownOpen }
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(mat.r, mat.g, mat.b))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                                )
+                                                Text(
+                                                    "Slot ${activeSlotIdx + 1}: ${mat.name}",
+                                                    color = ForgeColors.TextPrimary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                if (slotDropdownOpen) "▲" else "▼",
+                                                color = ForgeColors.TextSecondary,
+                                                fontSize = 9.sp
+                                            )
+                                        }
+
+                                        if (slotDropdownOpen) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF15171C))
+                                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                                    .padding(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                val slots = if (sel.materials.isNotEmpty()) sel.materials else listOf(mat)
+                                                slots.forEachIndexed { sIdx, sItem ->
+                                                    val isCur = sIdx == activeSlotIdx
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(if (isCur) ForgeColors.OrangeSoft else Color.Transparent)
+                                                            .clickable {
+                                                                NativeEngine.selectMaterialSlot(sIdx)
+                                                                slotDropdownOpen = false
+                                                                viewportRef?.requestRender()
+                                                                refresh()
+                                                            }
+                                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(28.dp)
-                                                                .clip(RoundedCornerShape(7.dp))
-                                                                .background(col)
-                                                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(7.dp))
-                                                                .clickable {
-                                                                    NativeEngine.setSelectedColor(col.red, col.green, col.blue)
-                                                                    viewportRef?.requestRender()
-                                                                    refresh()
-                                                                }
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(sItem.r, sItem.g, sItem.b))
                                                         )
+                                                        Text(
+                                                            "Slot ${sIdx + 1}: ${sItem.name}",
+                                                            color = if (isCur) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
+                                                            fontSize = 10.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color(0xFF23252C))
+                                                        .clickable {
+                                                            val nextNum = (if (sel.materials.isNotEmpty()) sel.materials.size else 1) + 1
+                                                            NativeEngine.addMaterialSlot("Material $nextNum")
+                                                            slotDropdownOpen = false
+                                                            viewportRef?.requestRender()
+                                                            refresh()
+                                                            showToast("Added Material Slot $nextNum")
+                                                        }
+                                                        .padding(vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("+ Add Material Slot", color = ForgeColors.BlenderOrange, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
+
+                                        // Compact Horizontal Rounded Color Dots + "+" Custom Color Button
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text("Color", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                customPalette.forEach { col ->
+                                                    val isMatch = abs(col.red - mat.r) < 0.05f && abs(col.green - mat.g) < 0.05f && abs(col.blue - mat.b) < 0.05f
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .background(col)
+                                                            .border(
+                                                                if (isMatch) 2.dp else 1.dp,
+                                                                if (isMatch) ForgeColors.BlenderOrange else Color.White.copy(alpha = 0.25f),
+                                                                CircleShape
+                                                            )
+                                                            .clickable {
+                                                                pushSlot(r = col.red, g = col.green, b = col.blue)
+                                                            }
+                                                    )
+                                                }
+                                                // "+" Add Custom Color Dot
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (showAddColorRow) ForgeColors.OrangeSoft else Color(0xFF23262E))
+                                                        .border(1.dp, if (showAddColorRow) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, CircleShape)
+                                                        .clickable {
+                                                            customColorR = mat.r
+                                                            customColorG = mat.g
+                                                            customColorB = mat.b
+                                                            showAddColorRow = !showAddColorRow
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text("+", color = if (showAddColorRow) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+
+                                            if (showAddColorRow) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color(0xFF17191E))
+                                                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                                        .padding(7.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(16.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(customColorR, customColorG, customColorB))
+                                                                    .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                                                            )
+                                                            Text("Custom Color", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(5.dp))
+                                                                .background(ForgeColors.BlenderOrange)
+                                                                .clickable {
+                                                                    val nc = Color(customColorR, customColorG, customColorB)
+                                                                    if (customPalette.none { abs(it.red - nc.red) < 0.03f && abs(it.green - nc.green) < 0.03f && abs(it.blue - nc.blue) < 0.03f }) {
+                                                                        customPalette.add(nc)
+                                                                    }
+                                                                    pushSlot(r = customColorR, g = customColorG, b = customColorB)
+                                                                    showAddColorRow = false
+                                                                    showToast("Custom color added!")
+                                                                }
+                                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text("Add", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                        }
+                                                    }
+                                                    LabeledSlider("R", customColorR, 0f..1f, "${(customColorR * 255).toInt()}") { v ->
+                                                        customColorR = v; pushSlot(r = v, g = customColorG, b = customColorB)
+                                                    }
+                                                    LabeledSlider("G", customColorG, 0f..1f, "${(customColorG * 255).toInt()}") { v ->
+                                                        customColorG = v; pushSlot(r = customColorR, g = v, b = customColorB)
+                                                    }
+                                                    LabeledSlider("B", customColorB, 0f..1f, "${(customColorB * 255).toInt()}") { v ->
+                                                        customColorB = v; pushSlot(r = customColorR, g = customColorG, b = v)
                                                     }
                                                 }
                                             }
                                         }
+
+                                        // 4 Pro PBR Sliders
+                                        LabeledSlider("Metallic", mat.metallic, 0.0f..1.0f, String.format(Locale.US, "%.2f", mat.metallic)) { v ->
+                                            pushSlot(metal = v)
+                                        }
+                                        LabeledSlider("Roughness", mat.roughness, 0.05f..1.0f, String.format(Locale.US, "%.2f", mat.roughness)) { v ->
+                                            pushSlot(rough = v)
+                                        }
+                                        LabeledSlider("Emission", mat.emission, 0.0f..2.0f, String.format(Locale.US, "%.2f", mat.emission)) { v ->
+                                            pushSlot(emit = v)
+                                        }
+                                        LabeledSlider("Opacity", mat.opacity, 0.05f..1.0f, String.format(Locale.US, "%.2f", mat.opacity)) { v ->
+                                            val autoMode = if (v < 0.99f && mat.alphaMode == 0) 2 else mat.alphaMode
+                                            pushSlot(op = v, alphaMode = autoMode)
+                                        }
+
+                                        // Bottom Flat / Smooth & Wire Toggles
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1642,116 +1880,255 @@ fun ForgeStudioScreen(
                                     }
 
                                     1 -> {
-                                        // Tab 1: 8 Pro PBR Presets + 4 PBR Sliders
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            kPbrPresets.chunked(4).forEach { rowPresets ->
+                                        // TAB 1: MAPS — 2-Column Grid of All 6 PBR Texture Maps
+                                        val mapSpecs = listOf(
+                                            Pair(0, "Albedo"),
+                                            Pair(1, "Normal"),
+                                            Pair(2, "Roughness"),
+                                            Pair(3, "Metallic"),
+                                            Pair(4, "AO"),
+                                            Pair(5, "Emission")
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            mapSpecs.chunked(2).forEach { pairRow ->
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    rowPresets.forEach { preset ->
+                                                    pairRow.forEach { (mapType, mapLabel) ->
+                                                        val hasMap = mat.hasMap(mapType)
+                                                        val mapKey = "${sel.id}_${activeSlotIdx}_${mapType}"
+                                                        val thumbBmp = pbrThumbnails[mapKey]
                                                         Box(
                                                             modifier = Modifier
                                                                 .weight(1f)
-                                                                .clip(RoundedCornerShape(7.dp))
-                                                                .background(Color(0xFF23252C))
-                                                                .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                                                .clip(RoundedCornerShape(9.dp))
+                                                                .background(Color(0xFF1A1C22))
+                                                                .border(
+                                                                    1.dp,
+                                                                    if (hasMap) ForgeColors.BlenderOrange.copy(alpha = 0.7f) else ForgeColors.PanelBorder,
+                                                                    RoundedCornerShape(9.dp)
+                                                                )
                                                                 .clickable {
-                                                                    if (preset.r != null && preset.g != null && preset.b != null) {
-                                                                        NativeEngine.setSelectedColor(preset.r, preset.g, preset.b)
-                                                                    }
-                                                                    NativeEngine.setSelectedMaterial(preset.rough, preset.metal, preset.emit, preset.alpha)
-                                                                    viewportRef?.requestRender()
-                                                                    refresh()
-                                                                    showToast("${preset.label} preset applied")
+                                                                    onRequestPickPbrMap(sel.id, activeSlotIdx, mapType)
                                                                 }
-                                                                .padding(vertical = 5.dp),
-                                                            contentAlignment = Alignment.Center
+                                                                .padding(6.dp)
                                                         ) {
-                                                            Text(preset.label, color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                                            Column(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(44.dp)
+                                                                        .clip(RoundedCornerShape(7.dp))
+                                                                        .background(if (hasMap) Color(0xFF2A2E38) else Color(0xFF14161B))
+                                                                        .border(1.dp, Color.White.copy(alpha = if (hasMap) 0.25f else 0.10f), RoundedCornerShape(7.dp)),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    if (hasMap && thumbBmp != null) {
+                                                                        Image(
+                                                                            bitmap = thumbBmp.asImageBitmap(),
+                                                                            contentDescription = mapLabel,
+                                                                            contentScale = ContentScale.Crop,
+                                                                            modifier = Modifier.fillMaxSize()
+                                                                        )
+                                                                    } else if (hasMap) {
+                                                                        Text("ON", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                                    } else {
+                                                                        Text("+", color = ForgeColors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    mapLabel,
+                                                                    color = if (hasMap) ForgeColors.TextPrimary else ForgeColors.TextSecondary,
+                                                                    fontSize = 9.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                            if (hasMap) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .align(Alignment.TopEnd)
+                                                                        .size(16.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color(0xCC14161B))
+                                                                        .clickable {
+                                                                            NativeEngine.clearMaterialSlotTexture(activeSlotIdx, mapType)
+                                                                            onClearPbrMapThumb(mapKey)
+                                                                            viewportRef?.requestRender()
+                                                                            refresh()
+                                                                            showToast("$mapLabel map cleared")
+                                                                        },
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Text("×", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
-                                        LabeledSlider("Roughness", sel.roughness, 0.05f..1.0f, "${(sel.roughness * 100).toInt()}%") { v ->
-                                            NativeEngine.setSelectedMaterial(v, sel.metallic, sel.emission, sel.alpha)
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                        }
-                                        LabeledSlider("Metallic", sel.metallic, 0.0f..1.0f, "${(sel.metallic * 100).toInt()}%") { v ->
-                                            NativeEngine.setSelectedMaterial(sel.roughness, v, sel.emission, sel.alpha)
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                        }
-                                        LabeledSlider("Emission", sel.emission, 0.0f..1.0f, "${(sel.emission * 100).toInt()}%") { v ->
-                                            NativeEngine.setSelectedMaterial(sel.roughness, sel.metallic, v, sel.alpha)
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                        }
-                                        LabeledSlider("Opacity", sel.alpha, 0.1f..1.0f, "${(sel.alpha * 100).toInt()}%") { v ->
-                                            NativeEngine.setSelectedMaterial(sel.roughness, sel.metallic, sel.emission, v)
-                                            viewportRef?.requestRender()
-                                            refresh()
                                         }
                                     }
 
                                     else -> {
-                                        // Tab 2: Procedural GPU Textures (None / Checker / Grid / Noise)
-                                        Text("Procedural Surface Pattern", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                        val procTexItems = listOf(
-                                            Triple(0, "None", "Solid base color"),
-                                            Triple(1, "Checker", "UV/World checker tiles"),
-                                            Triple(2, "Grid", "Clean architectural grid"),
-                                            Triple(3, "Noise", "Organic procedural grain")
-                                        )
-                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            procTexItems.chunked(2).forEach { rowPair ->
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    rowPair.forEach { (texId, title, desc) ->
-                                                        val active = sel.procTexture == texId
-                                                        Column(
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .background(if (active) ForgeColors.OrangeSoft else Color(0xFF23252C))
-                                                                .border(1.dp, if (active) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
-                                                                .clickable {
-                                                                    NativeEngine.setSelectedProcTexture(texId)
-                                                                    viewportRef?.requestRender()
-                                                                    refresh()
-                                                                    showToast("Texture: $title")
-                                                                }
-                                                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                        ) {
-                                                            Text(
-                                                                title,
-                                                                color = if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                maxLines = 1
-                                                            )
-                                                            Text(
-                                                                desc,
-                                                                color = ForgeColors.TextSecondary,
-                                                                fontSize = 8.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
+                                        // TAB 2: SETTINGS — Alpha Mode (Opaque|Mask|Blend), Double-Sided, Normal Strength, UV Tiling & Offset
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("Alpha Mode", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF17191E))
+                                                    .padding(2.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                listOf("Opaque", "Mask", "Blend").forEachIndexed { modeIdx, modeLbl ->
+                                                    val active = mat.alphaMode == modeIdx
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(if (active) ForgeColors.BlenderOrange else Color.Transparent)
+                                                            .clickable {
+                                                                val newOp = if (modeIdx == 2 && mat.opacity > 0.95f) 0.45f else if (modeIdx == 0) 1.0f else mat.opacity
+                                                                pushSlot(alphaMode = modeIdx, op = newOp)
+                                                            }
+                                                            .padding(vertical = 4.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            modeLbl,
+                                                            color = if (active) Color.White else ForgeColors.TextSecondary,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1
+                                                        )
                                                     }
                                                 }
                                             }
                                         }
-                                        Text(
-                                            "Full Image UV Mapping arrives in Phase 1.14.",
-                                            color = ForgeColors.TextSecondary.copy(alpha = 0.72f),
-                                            fontSize = 9.sp
-                                        )
+
+                                        // Double-Sided Toggle Row
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { pushSlot(ds = !mat.doubleSided) }
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Double-Sided", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(34.dp)
+                                                    .height(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (mat.doubleSided) ForgeColors.BlenderOrange else Color(0xFF2B2F3A))
+                                                    .padding(2.dp),
+                                                contentAlignment = if (mat.doubleSided) Alignment.CenterEnd else Alignment.CenterStart
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White)
+                                                )
+                                            }
+                                        }
+
+                                        // Normal Strength Slider
+                                        LabeledSlider(
+                                            "Normal Strength",
+                                            mat.normalStrength,
+                                            0.0f..2.0f,
+                                            String.format(Locale.US, "%.2f", mat.normalStrength)
+                                        ) { v ->
+                                            pushSlot(nStr = v)
+                                        }
+
+                                        // UV Tiling (X / Y)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("UV Tiling", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf(Pair("X", mat.uvScaleX), Pair("Y", mat.uvScaleY)).forEachIndexed { i, (ax, curV) ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(7.dp))
+                                                            .background(Color(0xFF1A1C22))
+                                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(ax, color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                        Text(
+                                                            "−",
+                                                            color = ForgeColors.TextSecondary,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                val nv = (curV - 0.5f).coerceAtLeast(0.5f)
+                                                                if (i == 0) pushSlot(uvSX = nv) else pushSlot(uvSY = nv)
+                                                            }.padding(horizontal = 3.dp)
+                                                        )
+                                                        Text(String.format(Locale.US, "%.1f", curV), color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text(
+                                                            "+",
+                                                            color = ForgeColors.BlenderOrange,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                val nv = (curV + 0.5f).coerceAtMost(16.0f)
+                                                                if (i == 0) pushSlot(uvSX = nv) else pushSlot(uvSY = nv)
+                                                            }.padding(horizontal = 3.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // UV Offset (X / Y)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("UV Offset", color = ForgeColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf(Pair("X", mat.uvOffsetX), Pair("Y", mat.uvOffsetY)).forEachIndexed { i, (ax, curV) ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(7.dp))
+                                                            .background(Color(0xFF1A1C22))
+                                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
+                                                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(ax, color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                        Text(
+                                                            "−",
+                                                            color = ForgeColors.TextSecondary,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                val nv = (curV - 0.1f).coerceIn(-5.0f, 5.0f)
+                                                                if (i == 0) pushSlot(uvOX = nv) else pushSlot(uvOY = nv)
+                                                            }.padding(horizontal = 3.dp)
+                                                        )
+                                                        Text(String.format(Locale.US, "%.1f", curV), color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                                        Text(
+                                                            "+",
+                                                            color = ForgeColors.BlenderOrange,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                val nv = (curV + 0.1f).coerceIn(-5.0f, 5.0f)
+                                                                if (i == 0) pushSlot(uvOX = nv) else pushSlot(uvOY = nv)
+                                                            }.padding(horizontal = 3.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -1483,4 +1483,28 @@ bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& o
     return !outObjects.empty();
 }
 
+
+void ensureAutoUVs(SceneObject& obj) {
+    if (obj.vertices.empty()) return;
+    bool hasUV = false;
+    for (const auto& v : obj.vertices) {
+        if (std::abs(v.u) > 1e-5f || std::abs(v.v) > 1e-5f) { hasUV = true; break; }
+    }
+    if (hasUV) return;
+    // Clean box-projected UVs based on dominant normal axis so any primitive displays PBR maps crisply!
+    for (auto& v : obj.vertices) {
+        float ax = std::abs(v.nx), ay = std::abs(v.ny), az = std::abs(v.nz);
+        if (az >= ax && az >= ay) {
+            v.u = v.x + 0.5f;
+            v.v = v.y + 0.5f;
+        } else if (ax >= ay) {
+            v.u = v.y + 0.5f;
+            v.v = v.z + 0.5f;
+        } else {
+            v.u = v.x + 0.5f;
+            v.v = v.z + 0.5f;
+        }
+    }
+}
+
 } // namespace forge

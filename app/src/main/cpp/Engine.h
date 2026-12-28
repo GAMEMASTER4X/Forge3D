@@ -55,6 +55,15 @@ public:
     void setSelectedColor(float r, float g, float b);
     void setSelectedMaterial(float roughness, float metallic, float emission, float alpha);
     void setSelectedProcTexture(int texType);
+    // Phase 1.13.5: Full Multi-Material PBR Slot & Texture Map Controls
+    void selectMaterialSlot(int slotIndex);
+    int addMaterialSlot(const std::string& name);
+    void setMaterialSlotParams(int slotIndex, float r, float g, float b,
+                               float metallic, float roughness, float emission, float opacity,
+                               int alphaMode, bool doubleSided, float normalStrength,
+                               float uvScaleX, float uvScaleY, float uvOffX, float uvOffY);
+    void setMaterialSlotTexture(int slotIndex, int mapType, int width, int height, const uint8_t* rgba);
+    void clearMaterialSlotTexture(int slotIndex, int mapType);
     void setSmoothShading(bool smooth);
     void setObjectLightProps(int id, int lightType, float intensity, float r, float g, float b);
     void setCameraFov(int id, float fov);
@@ -156,6 +165,10 @@ private:
     GLuint gridVbo_ = 0;
     int gridVertexCount_ = 0;
     std::unordered_map<int, GLuint> objectTextures_;
+    struct GpuPbrTex { GLuint texId = 0; uint64_t version = 0; };
+    std::unordered_map<uint64_t, GpuPbrTex> pbrTextures_;
+    uint64_t nextTexVersion_ = 1;
+    GLuint syncPbrTexture(int objId, int slotIdx, int mapType, const PbrTextureData& data);
 
     void initShaders();
     void initGrid();

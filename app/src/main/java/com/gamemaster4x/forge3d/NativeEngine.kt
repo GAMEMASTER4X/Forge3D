@@ -2,6 +2,27 @@ package com.gamemaster4x.forge3d
 
 import org.json.JSONObject
 
+data class MaterialSlotInfo(
+    val name: String = "Material 1",
+    val r: Float = 0.72f,
+    val g: Float = 0.74f,
+    val b: Float = 0.78f,
+    val metallic: Float = 0.05f,
+    val roughness: Float = 0.45f,
+    val emission: Float = 0.0f,
+    val opacity: Float = 1.0f,
+    val alphaMode: Int = 0, // 0=Opaque, 1=Mask, 2=Blend
+    val doubleSided: Boolean = false,
+    val normalStrength: Float = 1.0f,
+    val uvScaleX: Float = 1.0f,
+    val uvScaleY: Float = 1.0f,
+    val uvOffsetX: Float = 0.0f,
+    val uvOffsetY: Float = 0.0f,
+    val mapBitmask: Int = 0
+) {
+    fun hasMap(mapType: Int): Boolean = (mapBitmask and (1 shl mapType)) != 0
+}
+
 data class SceneObjectInfo(
     val id: Int,
     val name: String,
@@ -23,8 +44,17 @@ data class SceneObjectInfo(
     val tris: Int,
     val selectedFace: Int = -1,
     val tracePoints: Int = 0,
-    val traceClosed: Boolean = false
-)
+    val traceClosed: Boolean = false,
+    val activeMaterialSlot: Int = 0,
+    val materials: List<MaterialSlotInfo> = emptyList()
+) {
+    val activeMaterial: MaterialSlotInfo
+        get() = materials.getOrNull(activeMaterialSlot) ?: materials.firstOrNull() ?: MaterialSlotInfo(
+            r = cr, g = cg, b = cb,
+            metallic = metallic, roughness = roughness, emission = emission, opacity = alpha,
+            alphaMode = if (alpha < 0.99f) 2 else 0
+        )
+}
 
 data class SceneSnapshot(
     val selectedId: Int = -1,
@@ -95,6 +125,17 @@ object NativeEngine {
     external fun setSelectedColor(r: Float, g: Float, b: Float)
     external fun setSelectedMaterial(roughness: Float, metallic: Float, emission: Float, alpha: Float)
     external fun setSelectedProcTexture(texType: Int)
+    external fun selectMaterialSlot(slotIndex: Int)
+    external fun addMaterialSlot(name: String): Int
+    external fun setMaterialSlotParams(
+        slotIndex: Int,
+        r: Float, g: Float, b: Float,
+        metallic: Float, roughness: Float, emission: Float, opacity: Float,
+        alphaMode: Int, doubleSided: Boolean, normalStrength: Float,
+        uvScaleX: Float, uvScaleY: Float, uvOffX: Float, uvOffY: Float
+    )
+    external fun setMaterialSlotTexture(slotIndex: Int, mapType: Int, width: Int, height: Int, rgba: ByteArray)
+    external fun clearMaterialSlotTexture(slotIndex: Int, mapType: Int)
     external fun setSmoothShading(smooth: Boolean)
     external fun setObjectLightProps(id: Int, lightType: Int, intensity: Float, r: Float, g: Float, b: Float)
     external fun setCameraFov(id: Int, fov: Float)
@@ -168,7 +209,36 @@ object NativeEngine {
                             tris = o.getInt("tris"),
                             selectedFace = o.optInt("selFace", -1),
                             tracePoints = o.optInt("tPts", 0),
-                            traceClosed = o.optBoolean("tClosed", false)
+                            traceClosed = o.optBoolean("tClosed", false),
+                            activeMaterialSlot = o.optInt("activeMat", 0),
+                            materials = buildList {
+                                val mArr = o.optJSONArray("materials")
+                                if (mArr != null) {
+                                    for (mIdx in 0 until mArr.length()) {
+                                        val mo = mArr.getJSONObject(mIdx)
+                                        add(
+                                            MaterialSlotInfo(
+                                                name = mo.optString("name", "Material ${mIdx + 1}"),
+                                                r = mo.optDouble("r", 0.72).toFloat(),
+                                                g = mo.optDouble("g", 0.74).toFloat(),
+                                                b = mo.optDouble("b", 0.78).toFloat(),
+                                                metallic = mo.optDouble("metal", 0.05).toFloat(),
+                                                roughness = mo.optDouble("rough", 0.45).toFloat(),
+                                                emission = mo.optDouble("emit", 0.0).toFloat(),
+                                                opacity = mo.optDouble("alpha", 1.0).toFloat(),
+                                                alphaMode = mo.optInt("alphaMode", 0),
+                                                doubleSided = mo.optBoolean("ds", false),
+                                                normalStrength = mo.optDouble("nStr", 1.0).toFloat(),
+                                                uvScaleX = mo.optDouble("uvSX", 1.0).toFloat(),
+                                                uvScaleY = mo.optDouble("uvSY", 1.0).toFloat(),
+                                                uvOffsetX = mo.optDouble("uvOX", 0.0).toFloat(),
+                                                uvOffsetY = mo.optDouble("uvOY", 0.0).toFloat(),
+                                                mapBitmask = mo.optInt("maps", 0)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         )
                     )
                 }

@@ -166,4 +166,44 @@ JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_convertTraceTo
     return engine().convertTraceTo3D(depth, roundness, smoothSteps);
 }
 
+
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_selectMaterialSlot(JNIEnv*, jobject, jint slotIndex) {
+    engine().selectMaterialSlot(slotIndex);
+}
+JNIEXPORT jint JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_addMaterialSlot(JNIEnv* env, jobject, jstring name) {
+    const char* c = name ? env->GetStringUTFChars(name, nullptr) : "";
+    std::string s(c ? c : "");
+    if (name && c) env->ReleaseStringUTFChars(name, c);
+    return engine().addMaterialSlot(s);
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMaterialSlotParams(
+    JNIEnv*, jobject, jint slotIndex,
+    jfloat r, jfloat g, jfloat b,
+    jfloat metallic, jfloat roughness, jfloat emission, jfloat opacity,
+    jint alphaMode, jboolean doubleSided, jfloat normalStrength,
+    jfloat uvScaleX, jfloat uvScaleY, jfloat uvOffX, jfloat uvOffY
+) {
+    engine().setMaterialSlotParams(
+        slotIndex, r, g, b, metallic, roughness, emission, opacity,
+        alphaMode, doubleSided == JNI_TRUE, normalStrength,
+        uvScaleX, uvScaleY, uvOffX, uvOffY
+    );
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMaterialSlotTexture(
+    JNIEnv* env, jobject, jint slotIndex, jint mapType, jint width, jint height, jbyteArray rgbaArr
+) {
+    if (!rgbaArr || width <= 0 || height <= 0) return;
+    jsize len = env->GetArrayLength(rgbaArr);
+    size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (static_cast<size_t>(len) < expected) return;
+    jbyte* elems = env->GetByteArrayElements(rgbaArr, nullptr);
+    if (elems) {
+        engine().setMaterialSlotTexture(slotIndex, mapType, width, height, reinterpret_cast<const uint8_t*>(elems));
+        env->ReleaseByteArrayElements(rgbaArr, elems, JNI_ABORT);
+    }
+}
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_clearMaterialSlotTexture(JNIEnv*, jobject, jint slotIndex, jint mapType) {
+    engine().clearMaterialSlotTexture(slotIndex, mapType);
+}
+
 } // extern "C"

@@ -16,6 +16,7 @@ namespace forge {
 static const char* kMeshVert = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV;
 uniform mat4 uMVP;
 uniform mat4 uModel;
 uniform mat4 uVP;
@@ -24,11 +25,13 @@ uniform float uOutlineExpand;
 uniform float uAspect;
 out vec3 vNormal;
 out vec3 vWorldPos;
+out vec2 vUV;
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     vec3 worldN = normalize(uNormalMat * aNormal);
     vNormal = worldN;
+    vUV = aUV;
     vec4 clipPos = uMVP * vec4(aPos, 1.0);
     if (uOutlineExpand > 0.0) {
         vec4 clipN = uVP * vec4(worldN, 0.0);
@@ -48,9 +51,10 @@ void main() {
 )";
 
 static const char* kMeshFrag = R"(#version 300 es
-precision mediump float;
+precision highp float;
 in vec3 vNormal;
 in vec3 vWorldPos;
+in vec2 vUV;
 uniform vec3 uColor;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
@@ -62,12 +66,40 @@ uniform float uMetallic;
 uniform float uEmission;
 uniform float uAlpha;
 uniform int uProcTex;
+uniform int uAlphaMode;       // 0=Opaque, 1=Mask, 2=Blend
+uniform float uNormalStrength;
+uniform vec4 uUvTransform;    // xy=scale, zw=offset
+uniform int uMapFlags;        // bit 0=Albedo, 1=Normal, 2=Rough, 3=Metal, 4=AO, 5=Emission
+uniform sampler2D uAlbedoMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uRoughnessMap;
+uniform sampler2D uMetallicMap;
+uniform sampler2D uAoMap;
+uniform sampler2D uEmissionMap;
 uniform int uSceneLightCount;
 uniform vec3 uSceneLightPos[4];
 uniform vec3 uSceneLightCol[4];
 uniform float uSceneLightInt[4];
 uniform int uSceneLightType[4];
 out vec4 FragColor;
+
+vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
+    vec3 dp1 = dFdx(pos);
+    vec3 dp2 = dFdy(pos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float maxLen = max(dot(T, T), dot(B, B));
+    if (maxLen < 1e-8) return N;
+    float invMax = inversesqrt(maxLen);
+    mat3 TBN = mat3(T * invMax, B * invMax, N);
+    vec3 nTs = mapN * 2.0 - 1.0;
+    nTs.xy *= strength;
+    return normalize(TBN * nTs);
+}
 
 void main() {
     if (uPassType == 1) {
@@ -85,39 +117,74 @@ void main() {
         return;
     }
 
+    vec2 uv = vUV * uUvTransform.xy + uUvTransform.zw;
     vec3 N = normalize(vNormal);
     if (!gl_FrontFacing) N = -N;
     vec3 V = normalize(uCamPos - vWorldPos);
+
     vec3 baseCol = uColor;
+    float outAlpha = uAlpha;
+    if ((uMapFlags & 1) != 0) {
+        vec4 texAlb = texture(uAlbedoMap, uv);
+        baseCol *= texAlb.rgb;
+        outAlpha *= texAlb.a;
+    }
+    if (uAlphaMode == 1) {
+        if (outAlpha < 0.5) discard;
+        outAlpha = 1.0;
+    } else if (uAlphaMode == 0) {
+        outAlpha = 1.0;
+    } else {
+        outAlpha = clamp(outAlpha, 0.02, 1.0);
+    }
+
     if (uProcTex == 1) {
-        // Procedural 3D Checker
         vec3 p = floor(vWorldPos * 3.0 + 0.001);
         float chk = mod(p.x + p.y + p.z, 2.0);
-        baseCol = mix(uColor * 0.42, min(uColor * 1.18 + vec3(0.08), vec3(1.0)), chk);
+        baseCol = mix(baseCol * 0.42, min(baseCol * 1.18 + vec3(0.08), vec3(1.0)), chk);
     } else if (uProcTex == 2) {
-        // Procedural Architectural Tile Grid
         vec3 g = abs(fract(vWorldPos * 2.5 - 0.5) - 0.5);
         float line = min(min(g.x, g.y), g.z);
         float mask = smoothstep(0.03, 0.06, line);
-        baseCol = mix(uColor * 0.28, uColor, mask);
+        baseCol = mix(baseCol * 0.28, baseCol, mask);
     } else if (uProcTex == 3) {
-        // Procedural Fine Organic Noise
         vec3 p = floor(vWorldPos * 14.0);
         float h = fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        baseCol = uColor * (0.78 + 0.34 * h);
+        baseCol = baseCol * (0.78 + 0.34 * h);
     }
+
+    if ((uMapFlags & 2) != 0 && uNormalStrength > 0.001) {
+        vec3 mapN = texture(uNormalMap, uv).rgb;
+        N = perturbNormal(N, vWorldPos, uv, mapN, uNormalStrength);
+    }
+
     if (uShadingMode == 0) {
-        FragColor = vec4(uColor * 0.92, 1.0);
+        FragColor = vec4(baseCol * 0.92, 1.0);
         return;
     }
     if (uShadingMode == 1 || uShadingMode == 4 || uShadingMode == 5) {
         float hemi = 0.56 + 0.44 * clamp(dot(N, normalize(vec3(0.4, -0.5, 0.85))), -0.3, 1.0);
-        FragColor = vec4(baseCol * hemi + baseCol * uEmission * 0.4, uAlpha);
+        FragColor = vec4(baseCol * hemi + baseCol * uEmission * 0.4, outAlpha);
         return;
     }
 
     float rough = clamp(uRoughness, 0.05, 1.0);
+    if ((uMapFlags & 4) != 0) {
+        rough = clamp(rough * texture(uRoughnessMap, uv).g, 0.05, 1.0);
+    }
     float metal = clamp(uMetallic, 0.0, 1.0);
+    if ((uMapFlags & 8) != 0) {
+        metal = clamp(metal * texture(uMetallicMap, uv).b, 0.0, 1.0);
+    }
+    float ao = 1.0;
+    if ((uMapFlags & 16) != 0) {
+        ao = clamp(texture(uAoMap, uv).r, 0.15, 1.0);
+    }
+    vec3 emitCol = baseCol * uEmission;
+    if ((uMapFlags & 32) != 0) {
+        emitCol = texture(uEmissionMap, uv).rgb * max(uEmission, 1.0);
+    }
+
     float specPower = mix(96.0, 6.0, rough * rough);
     float specBoost = mix(0.85, 0.08, rough);
     if (uShadingMode == 3) {
@@ -128,18 +195,18 @@ void main() {
     vec3 diffuseTint = baseCol * (1.0 - metal * 0.72);
     vec3 specTint = mix(vec3(1.0), baseCol, metal);
 
-    float ambient = 0.24;
+    float ambient = 0.24 * ao;
     vec3 envTint = vec3(1.0);
     float rimStrength = (uShadingMode == 3) ? 0.36 : 0.14;
     if (uLightPreset == 1) {
         envTint = vec3(1.06, 0.96, 0.84);
-        ambient = 0.22;
+        ambient = 0.22 * ao;
     } else if (uLightPreset == 2) {
         envTint = vec3(0.88, 0.96, 1.08);
-        ambient = 0.18;
+        ambient = 0.18 * ao;
         rimStrength = 0.44;
     } else if (uLightPreset == 3) {
-        ambient = 0.48;
+        ambient = 0.48 * ao;
     }
 
     vec3 accumDiff = vec3(0.0);
@@ -151,7 +218,6 @@ void main() {
             vec3 L;
             float atten = 1.0;
             if (uSceneLightType[i] == 1) {
-                // Sun light (directional)
                 L = normalize(uSceneLightPos[i]);
             } else {
                 vec3 toL = uSceneLightPos[i] - vWorldPos;
@@ -166,8 +232,7 @@ void main() {
             accumDiff += lCol * ndl * 0.78;
             accumSpec += lCol * sp;
         }
-        // Subtle fill bounce so shadows aren't pitch black
-        float fill = max(dot(N, normalize(vec3(-0.4, 0.6, 0.5))), 0.0) * 0.18;
+        float fill = max(dot(N, normalize(vec3(-0.4, 0.6, 0.5))), 0.0) * 0.18 * ao;
         accumDiff += vec3(fill);
     } else {
         vec3 L1 = normalize(uLightDir);
@@ -185,8 +250,8 @@ void main() {
     vec3 col = diffuseTint * (envTint * ambient + accumDiff)
              + specTint * accumSpec
              + vec3(rim)
-             + baseCol * uEmission;
-    FragColor = vec4(clamp(col, 0.0, 1.0), uAlpha);
+             + emitCol;
+    FragColor = vec4(clamp(col, 0.0, 1.0), outAlpha);
 }
 )";
 
@@ -1078,6 +1143,27 @@ void ForgeEngine::drawGraphSheet(const SceneObject& obj, const Mat4& vp, bool is
     glDepthMask(GL_TRUE);
 }
 
+GLuint ForgeEngine::syncPbrTexture(int objId, int slotIdx, int mapType, const PbrTextureData& data) {
+    if (data.width <= 0 || data.height <= 0 || data.rgba.empty()) return 0;
+    uint64_t key = (static_cast<uint64_t>(objId) << 20) | (static_cast<uint64_t>(slotIdx & 0xFFF) << 4) | static_cast<uint64_t>(mapType & 0xF);
+    auto& entry = pbrTextures_[key];
+    if (entry.texId == 0) {
+        glGenTextures(1, &entry.texId);
+    }
+    if (entry.version != data.version) {
+        glBindTexture(GL_TEXTURE_2D, entry.texId);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, data.width, data.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.rgba.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+        entry.version = data.version;
+    }
+    return entry.texId;
+}
+
 void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, const Vec3& lightDir, bool isSelected) {
     if (obj.vertices.empty() || obj.indices.empty()) return;
 
@@ -1136,18 +1222,45 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
         glUniform1iv(glGetUniformLocation(meshProgram_, "uSceneLightType"), 4, lType);
     }
 
+    // Ensure UVs exist for primitives without explicit UV coordinates
+    std::vector<Vertex> drawVerts = obj.vertices;
+    bool hasAnyUV = false;
+    for (const auto& v : drawVerts) {
+        if (std::abs(v.u) > 1e-5f || std::abs(v.v) > 1e-5f) { hasAnyUV = true; break; }
+    }
+    if (!hasAnyUV) {
+        for (auto& v : drawVerts) {
+            float ax = std::abs(v.nx), ay = std::abs(v.ny), az = std::abs(v.nz);
+            if (az >= ax && az >= ay) { v.u = v.x + 0.5f; v.v = v.y + 0.5f; }
+            else if (ax >= ay)        { v.u = v.y + 0.5f; v.v = v.z + 0.5f; }
+            else                      { v.u = v.x + 0.5f; v.v = v.z + 0.5f; }
+        }
+    }
+
+    // Bind PBR sampler units once
+    glUniform1i(glGetUniformLocation(meshProgram_, "uAlbedoMap"), 0);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uNormalMap"), 1);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uRoughnessMap"), 2);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uMetallicMap"), 3);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uAoMap"), 4);
+    glUniform1i(glGetUniformLocation(meshProgram_, "uEmissionMap"), 5);
+
     // Pass 1: Main 3D Object Mesh FIRST (writes exact depth so outline NEVER bleeds onto flattened front faces!)
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, obj.vertices.size() * sizeof(Vertex), obj.vertices.data(), GL_STREAM_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, drawVerts.size() * sizeof(Vertex), drawVerts.data(), GL_STREAM_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)(6 * sizeof(float)));
 
     glUniform1i(glGetUniformLocation(meshProgram_, "uPassType"), 0);
     glUniform1f(glGetUniformLocation(meshProgram_, "uOutlineExpand"), 0.0f);
 
     if (shadingMode_ == 0) {
+        glUniform1i(glGetUniformLocation(meshProgram_, "uMapFlags"), 0);
+        glUniform1i(glGetUniformLocation(meshProgram_, "uAlphaMode"), 0);
         std::vector<uint32_t> wireIdx = buildSharpWireframeIndices(obj);
         if (!wireIdx.empty()) {
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
@@ -1164,7 +1277,68 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.8f, 3.0f);
         }
-        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(obj.indices.size()), GL_UNSIGNED_INT, 0);
+
+        // Build effective sub-mesh list (single default slot if subMeshes is empty)
+        MaterialSlot fallbackSlot;
+        fallbackSlot.baseColor = obj.color;
+        fallbackSlot.metallic = obj.metallic;
+        fallbackSlot.roughness = obj.roughness;
+        fallbackSlot.emission = obj.emission;
+        fallbackSlot.opacity = obj.alpha;
+        fallbackSlot.alphaMode = (obj.alpha < 0.99f) ? 2 : 0;
+
+        std::vector<SubMesh> ranges = obj.subMeshes;
+        if (ranges.empty()) {
+            int defMat = (!obj.materials.empty()) ? std::clamp(obj.activeMaterialSlot, 0, static_cast<int>(obj.materials.size()) - 1) : 0;
+            ranges.push_back({0u, static_cast<uint32_t>(obj.indices.size()), defMat});
+        }
+
+        auto drawSubMeshRange = [&](const SubMesh& sm, bool blendPass) {
+            const MaterialSlot& slot = (!obj.materials.empty() && sm.materialIndex >= 0 && sm.materialIndex < static_cast<int>(obj.materials.size()))
+                ? obj.materials[sm.materialIndex]
+                : fallbackSlot;
+            bool isBlend = (slot.alphaMode == 2) || (slot.alphaMode == 0 && slot.opacity < 0.99f);
+            if (isBlend != blendPass) return;
+
+            glUniform3f(glGetUniformLocation(meshProgram_, "uColor"), slot.baseColor.x, slot.baseColor.y, slot.baseColor.z);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uMetallic"), slot.metallic);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uRoughness"), slot.roughness);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uEmission"), slot.emission);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uAlpha"), slot.opacity);
+            glUniform1i(glGetUniformLocation(meshProgram_, "uAlphaMode"), isBlend ? 2 : slot.alphaMode);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uNormalStrength"), slot.normalStrength);
+            glUniform4f(glGetUniformLocation(meshProgram_, "uUvTransform"), slot.uvScaleX, slot.uvScaleY, slot.uvOffsetX, slot.uvOffsetY);
+
+            int mapFlags = 0;
+            for (int m = 0; m < 6; ++m) {
+                if (slot.maps[m].width > 0 && slot.maps[m].height > 0 && !slot.maps[m].rgba.empty()) {
+                    GLuint tid = syncPbrTexture(obj.id, sm.materialIndex, m, slot.maps[m]);
+                    if (tid != 0) {
+                        glActiveTexture(GL_TEXTURE0 + m);
+                        glBindTexture(GL_TEXTURE_2D, tid);
+                        mapFlags |= (1 << m);
+                    }
+                }
+            }
+            glUniform1i(glGetUniformLocation(meshProgram_, "uMapFlags"), mapFlags);
+
+            if (slot.doubleSided) {
+                glDisable(GL_CULL_FACE);
+            }
+            if (blendPass) glDepthMask(GL_FALSE);
+            glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(sm.indexCount), GL_UNSIGNED_INT,
+                           reinterpret_cast<const void*>(static_cast<uintptr_t>(sm.startIndex * sizeof(uint32_t))));
+            if (blendPass) glDepthMask(GL_TRUE);
+        };
+
+        // Opaque & Mask sub-meshes first, then Blend (Glass/Transparent) sub-meshes!
+        for (const auto& sm : ranges) drawSubMeshRange(sm, false);
+        for (const auto& sm : ranges) drawSubMeshRange(sm, true);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glUniform1i(glGetUniformLocation(meshProgram_, "uMapFlags"), 0);
+
         if (wantsWire) {
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
@@ -2191,6 +2365,8 @@ void ForgeEngine::setSelectedColor(float r, float g, float b) {
     if (auto* sel = findSelected()) {
         pushUndoSnapshot();
         sel->color = {r, g, b};
+        sel->ensureDefaultMaterial();
+        sel->materials[sel->activeMaterialSlot].baseColor = {r, g, b};
     }
 }
 
@@ -2200,7 +2376,97 @@ void ForgeEngine::setSelectedMaterial(float roughness, float metallic, float emi
         sel->roughness = std::clamp(roughness, 0.05f, 1.0f);
         sel->metallic = std::clamp(metallic, 0.0f, 1.0f);
         sel->emission = std::clamp(emission, 0.0f, 2.0f);
-        sel->alpha = std::clamp(alpha, 0.1f, 1.0f);
+        sel->alpha = std::clamp(alpha, 0.05f, 1.0f);
+        sel->ensureDefaultMaterial();
+        auto& slot = sel->materials[sel->activeMaterialSlot];
+        slot.roughness = sel->roughness;
+        slot.metallic = sel->metallic;
+        slot.emission = sel->emission;
+        slot.opacity = sel->alpha;
+        if (slot.opacity < 0.99f && slot.alphaMode == 0) slot.alphaMode = 2;
+    }
+}
+
+void ForgeEngine::selectMaterialSlot(int slotIndex) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected()) {
+        sel->ensureDefaultMaterial();
+        sel->activeMaterialSlot = std::clamp(slotIndex, 0, static_cast<int>(sel->materials.size()) - 1);
+    }
+}
+
+int ForgeEngine::addMaterialSlot(const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected()) {
+        pushUndoSnapshot();
+        sel->ensureDefaultMaterial();
+        MaterialSlot slot;
+        slot.name = name.empty() ? ("Material " + std::to_string(sel->materials.size() + 1)) : name;
+        slot.baseColor = {0.72f, 0.74f, 0.78f};
+        sel->materials.push_back(std::move(slot));
+        sel->activeMaterialSlot = static_cast<int>(sel->materials.size()) - 1;
+        return sel->activeMaterialSlot;
+    }
+    return 0;
+}
+
+void ForgeEngine::setMaterialSlotParams(int slotIndex, float r, float g, float b,
+                                        float metallic, float roughness, float emission, float opacity,
+                                        int alphaMode, bool doubleSided, float normalStrength,
+                                        float uvScaleX, float uvScaleY, float uvOffX, float uvOffY) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected()) {
+        sel->ensureDefaultMaterial();
+        int idx = std::clamp(slotIndex, 0, static_cast<int>(sel->materials.size()) - 1);
+        auto& slot = sel->materials[idx];
+        slot.baseColor = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+        slot.metallic = std::clamp(metallic, 0.0f, 1.0f);
+        slot.roughness = std::clamp(roughness, 0.05f, 1.0f);
+        slot.emission = std::clamp(emission, 0.0f, 2.0f);
+        slot.opacity = std::clamp(opacity, 0.02f, 1.0f);
+        slot.alphaMode = std::clamp(alphaMode, 0, 2);
+        slot.doubleSided = doubleSided;
+        slot.normalStrength = std::clamp(normalStrength, 0.0f, 2.5f);
+        slot.uvScaleX = std::clamp(uvScaleX, 0.05f, 32.0f);
+        slot.uvScaleY = std::clamp(uvScaleY, 0.05f, 32.0f);
+        slot.uvOffsetX = std::clamp(uvOffX, -10.0f, 10.0f);
+        slot.uvOffsetY = std::clamp(uvOffY, -10.0f, 10.0f);
+        if (idx == sel->activeMaterialSlot) {
+            sel->color = slot.baseColor;
+            sel->metallic = slot.metallic;
+            sel->roughness = slot.roughness;
+            sel->emission = slot.emission;
+            sel->alpha = slot.opacity;
+        }
+    }
+}
+
+void ForgeEngine::setMaterialSlotTexture(int slotIndex, int mapType, int width, int height, const uint8_t* rgba) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!rgba || width <= 0 || height <= 0 || mapType < 0 || mapType > 5) return;
+    if (auto* sel = findSelected()) {
+        sel->ensureDefaultMaterial();
+        int idx = std::clamp(slotIndex, 0, static_cast<int>(sel->materials.size()) - 1);
+        auto& tex = sel->materials[idx].maps[mapType];
+        tex.width = width;
+        tex.height = height;
+        size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+        tex.rgba.assign(rgba, rgba + byteCount);
+        tex.version = nextTexVersion_++;
+    }
+}
+
+void ForgeEngine::clearMaterialSlotTexture(int slotIndex, int mapType) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (mapType < 0 || mapType > 5) return;
+    if (auto* sel = findSelected()) {
+        sel->ensureDefaultMaterial();
+        int idx = std::clamp(slotIndex, 0, static_cast<int>(sel->materials.size()) - 1);
+        auto& tex = sel->materials[idx].maps[mapType];
+        tex.width = 0;
+        tex.height = 0;
+        tex.rgba.clear();
+        tex.version = nextTexVersion_++;
     }
 }
 
@@ -2416,7 +2682,29 @@ std::string ForgeEngine::getSceneStateJson() {
            << ",\"ltype\":" << o.lightType
            << ",\"lint\":" << o.lightIntensity
            << ",\"fov\":" << o.cameraFov
-           << ",\"tris\":" << o.triangleCount() << ",\"selFace\":" << o.selectedFace << ",\"tPts\":" << o.tracePoints.size() << ",\"tClosed\":" << (o.traceClosed ? "true" : "false") << "}"
+           << ",\"tris\":" << o.triangleCount() << ",\"selFace\":" << o.selectedFace << ",\"tPts\":" << o.tracePoints.size() << ",\"tClosed\":" << (o.traceClosed ? "true" : "false")
+           << ",\"activeMat\":" << o.activeMaterialSlot << ",\"materials\":[";
+        if (o.materials.empty()) {
+            ss << "{\"name\":\"Material 1\",\"r\":" << o.color.x << ",\"g\":" << o.color.y << ",\"b\":" << o.color.z
+               << ",\"metal\":" << o.metallic << ",\"rough\":" << o.roughness << ",\"emit\":" << o.emission
+               << ",\"alpha\":" << o.alpha << ",\"alphaMode\":" << (o.alpha < 0.99f ? 2 : 0)
+               << ",\"ds\":false,\"nStr\":1.00,\"uvSX\":1.00,\"uvSY\":1.00,\"uvOX\":0.00,\"uvOY\":0.00,\"maps\":0}";
+        } else {
+            for (size_t m = 0; m < o.materials.size(); ++m) {
+                const auto& ms = o.materials[m];
+                ss << "{\"name\":\"" << escapeJson(ms.name) << "\""
+                   << ",\"r\":" << ms.baseColor.x << ",\"g\":" << ms.baseColor.y << ",\"b\":" << ms.baseColor.z
+                   << ",\"metal\":" << ms.metallic << ",\"rough\":" << ms.roughness << ",\"emit\":" << ms.emission
+                   << ",\"alpha\":" << ms.opacity << ",\"alphaMode\":" << ms.alphaMode
+                   << ",\"ds\":" << (ms.doubleSided ? "true" : "false")
+                   << ",\"nStr\":" << ms.normalStrength
+                   << ",\"uvSX\":" << ms.uvScaleX << ",\"uvSY\":" << ms.uvScaleY
+                   << ",\"uvOX\":" << ms.uvOffsetX << ",\"uvOY\":" << ms.uvOffsetY
+                   << ",\"maps\":" << ms.mapBitmask() << "}"
+                   << (m + 1 < o.materials.size() ? "," : "");
+            }
+        }
+        ss << "]}"
            << (i + 1 < objects_.size() ? "," : "");
     }
     ss << "]}";

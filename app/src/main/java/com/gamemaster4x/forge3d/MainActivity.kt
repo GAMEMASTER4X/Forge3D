@@ -31,8 +31,12 @@ class MainActivity : ComponentActivity() {
     private var pendingExportData: String = ""
     private var pendingExportPngBytes: ByteArray? = null
     private var pendingBackupProjectId: String? = null
-    private var pendingImportMode: String = "ADD_TO_SCENE"
+        private var pendingImportMode: String = "ADD_TO_SCENE"
     private var pendingImportProjectName: String = ""
+    private var pendingPbrObjId: Int = -1
+    private var pendingPbrSlotIdx: Int = 0
+    private var pendingPbrMapType: Int = 0
+    private var onPbrMapLoaded: ((String, Bitmap) -> Unit)? = null
 
     private var onProjectsChanged: (() -> Unit)? = null
     private var onSceneImported: ((ForgeProject?) -> Unit)? = null
@@ -82,6 +86,59 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             handleImportedUri(uri)
+        }
+    }
+
+    // Phase 1.13.5: Loads any gallery image directly into a PBR Material Texture Map slot (0..5)
+    private val pickPbrMapLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val rawBmp = contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, opts)
+                }
+                if (rawBmp == null) {
+                    Toast.makeText(this, "Could not decode texture image.", Toast.LENGTH_SHORT).show()
+                    return@registerForActivityResult
+                }
+                val maxDim = 1024
+                val srcW = rawBmp.width.coerceAtLeast(1)
+                val srcH = rawBmp.height.coerceAtLeast(1)
+                val scale = minOf(1f, maxDim.toFloat() / max(srcW, srcH).toFloat())
+                val dstW = (srcW * scale).roundToInt().coerceAtLeast(2)
+                val dstH = (srcH * scale).roundToInt().coerceAtLeast(2)
+                val scaled = if (dstW != srcW || dstH != srcH) {
+                    Bitmap.createScaledBitmap(rawBmp, dstW, dstH, true)
+                } else {
+                    rawBmp
+                }
+                val argb = IntArray(dstW * dstH)
+                scaled.getPixels(argb, 0, dstW, 0, 0, dstW, dstH)
+                val rgba = ByteArray(dstW * dstH * 4)
+                var j = 0
+                for (i in argb.indices) {
+                    val p = argb[i]
+                    rgba[j++] = ((p ushr 16) and 0xFF).toByte()
+                    rgba[j++] = ((p ushr 8) and 0xFF).toByte()
+                    rgba[j++] = (p and 0xFF).toByte()
+                    rgba[j++] = ((p ushr 24) and 0xFF).toByte()
+                }
+                val thumb = Bitmap.createScaledBitmap(scaled, 96, 96, true)
+                if (scaled !== rawBmp) scaled.recycle()
+                rawBmp.recycle()
+
+                NativeEngine.setMaterialSlotTexture(pendingPbrSlotIdx, pendingPbrMapType, dstW, dstH, rgba)
+                val mapKey = "${pendingPbrObjId}_${pendingPbrSlotIdx}_${pendingPbrMapType}"
+                onPbrMapLoaded?.invoke(mapKey, thumb)
+                onSceneImported?.invoke(null)
+                Toast.makeText(this, "PBR texture applied!", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Texture load error: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -220,6 +277,7 @@ class MainActivity : ComponentActivity() {
             var projects by remember { mutableStateOf(repo.listProjects()) }
             var activeProject by remember { mutableStateOf<ForgeProject?>(null) }
             var sceneVersion by remember { mutableIntStateOf(0) }
+            val pbrThumbnails = remember { mutableStateMapOf<String, Bitmap>() }
             var suggestedName by remember { mutableStateOf(repo.generateUniqueProjectName()) }
 
             fun reloadProjects() {
@@ -248,6 +306,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit) {
                 onProjectsChanged = { reloadProjects() }
                 onPauseAutoSave = { persistActiveProject(null) }
+                onPbrMapLoaded = { key, bmp -> pbrThumbnails[key] = bmp }
                 onSceneImported = { created ->
                     if (created != null) {
                         activeProject = created
@@ -260,6 +319,7 @@ class MainActivity : ComponentActivity() {
                     onProjectsChanged = null
                     onSceneImported = null
                     onPauseAutoSave = null
+                    onPbrMapLoaded = null
                 }
             }
 
@@ -343,6 +403,16 @@ class MainActivity : ComponentActivity() {
                         sceneVersion = sceneVersion,
                         onRequestImportImagePlane = {
                             pickRefImageLauncher.launch(arrayOf("image/*"))
+                        },
+                        pbrThumbnails = pbrThumbnails,
+                        onRequestPickPbrMap = { objId, slotIdx, mapType ->
+                            pendingPbrObjId = objId
+                            pendingPbrSlotIdx = slotIdx
+                            pendingPbrMapType = mapType
+                            pickPbrMapLauncher.launch(arrayOf("image/*"))
+                        },
+                        onClearPbrMapThumb = { mapKey ->
+                            pbrThumbnails.remove(mapKey)
                         },
                         onBackHome = { thumbBmp ->
                             persistActiveProject(thumbBmp)
