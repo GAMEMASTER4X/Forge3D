@@ -783,11 +783,11 @@ void ForgeEngine::onDrawFrame() {
         }
     }
 
-    // Pass B: Draw Blender-exact Wireframe Cameras & Wireframe Lights + Light Beams (skipped in cleanRenderMode!)
-    if (!cleanRenderMode_) {
+    // Pass B: Draw Blender-exact Wireframe Cameras, Wireframe Lights & Graph Sheets
+    // Only visible in Main Viewport (hidden in cleanRenderMode AND inside Scene Camera View!)
+    if (!cleanRenderMode_ && activeCameraId_ == -1) {
         for (const auto& obj : objects_) {
             if (!obj.visible) continue;
-            if (activeCameraId_ != -1 && obj.id == activeCameraId_) continue;
             if (obj.objectType == 1) {
                 drawCameraWireframe(obj, vp, showSelection && obj.id == selectedId_);
             } else if (obj.objectType == 2) {
@@ -797,11 +797,8 @@ void ForgeEngine::onDrawFrame() {
             }
         }
 
-        // Phase 1.13: Strictly hide gizmo inside Camera View so objects cannot be accidentally moved
-        if (activeCameraId_ == -1) {
-            if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
-                drawGizmo(sel->position, vp);
-            }
+        if (auto* sel = findSelected(); sel && sel->visible && activeTool_ >= 1 && activeTool_ <= 3) {
+            drawGizmo(sel->position, vp);
         }
     }
 }

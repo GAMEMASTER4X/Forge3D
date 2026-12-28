@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -259,23 +260,56 @@ fun ForgeStudioScreen(
         }
     }
 
-    fun triggerCleanRenderPng() {
-        val vp = viewportRef ?: return
-        vp.captureFrame(cleanRender = true) { bmp ->
-            vp.requestRender()
-            if (bmp != null) {
-                onRequestSaveRenderPng(bmp)
-            } else {
-                showToast("Render capture failed — try again", true)
-            }
-        }
-    }
-
     val sel = snapshot.selectedObject
     val inCameraView = snapshot.activeCameraId > 0
     var cameraAspectIdx by remember { mutableIntStateOf(0) } // 0=16:9, 1=9:16, 2=1:1, 3=4:3
     var cameraShowGrid by remember { mutableStateOf(false) }
     var showCameraLensPopover by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    fun triggerCleanRenderPng() {
+        val vp = viewportRef ?: return
+        val cropToCameraFrame = inCameraView
+        val aspectRatio = when (cameraAspectIdx) {
+            1 -> 9f / 16f
+            2 -> 1f
+            3 -> 4f / 3f
+            else -> 16f / 9f
+        }
+        val safeTopPx = with(density) { 52.dp.toPx() }
+        val safeBottomPx = with(density) { 58.dp.toPx() }
+        val safeSidePx = with(density) { 22.dp.toPx() }
+        vp.captureFrame(cleanRender = true) { bmp ->
+            vp.requestRender()
+            if (bmp != null) {
+                val finalBmp = if (cropToCameraFrame && bmp.width > 80 && bmp.height > 80) {
+                    val w = bmp.width.toFloat()
+                    val h = bmp.height.toFloat()
+                    val availW = (w - safeSidePx * 2f).coerceAtLeast(60f)
+                    val availH = (h - safeTopPx - safeBottomPx).coerceAtLeast(60f)
+                    val frameW: Float
+                    val frameH: Float
+                    if (availW / availH > aspectRatio) {
+                        frameH = availH
+                        frameW = frameH * aspectRatio
+                    } else {
+                        frameW = availW
+                        frameH = frameW / aspectRatio
+                    }
+                    val left = ((w - frameW) / 2f).toInt().coerceIn(0, bmp.width - 1)
+                    val top = (safeTopPx + (availH - frameH) / 2f).toInt().coerceIn(0, bmp.height - 1)
+                    val cropW = frameW.toInt().coerceIn(1, bmp.width - left)
+                    val cropH = frameH.toInt().coerceIn(1, bmp.height - top)
+                    Bitmap.createBitmap(bmp, left, top, cropW, cropH)
+                } else {
+                    bmp
+                }
+                onRequestSaveRenderPng(finalBmp)
+            } else {
+                showToast("Render capture failed — try again", true)
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF18191D))) {
         // 1. Live OpenGL ES 3.0 3D Viewport
@@ -507,7 +541,73 @@ fun ForgeStudioScreen(
                 }
             }
 
-            // Camera Control 3 (Bottom-Right): Clean Render / Capture Photo Button
+            // Camera Control 3 (Bottom-Left): Quick Optical Zoom In / Out Capsule (FOV)
+            if (activeCam != null) {
+                val curFov = activeCam.cameraFov.coerceIn(20f, 95f)
+                val zoomFactor = 48f / curFov
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ForgeColors.PanelDark.copy(alpha = 0.92f))
+                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
+                        .blockViewportTouch()
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF23252C))
+                            .clickable {
+                                NativeEngine.setCameraFov(activeCam.id, (curFov + 5f).coerceIn(20f, 95f))
+                                refresh()
+                                viewportRef?.requestRender()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("−", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                NativeEngine.setCameraFov(activeCam.id, 48f)
+                                refresh()
+                                viewportRef?.requestRender()
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            String.format(Locale.US, "%.1f×", zoomFactor),
+                            color = ForgeColors.BlenderOrange,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF23252C))
+                            .clickable {
+                                NativeEngine.setCameraFov(activeCam.id, (curFov - 5f).coerceIn(20f, 95f))
+                                refresh()
+                                viewportRef?.requestRender()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Camera Control 4 (Bottom-Right): Clean Render / Capture Photo Button
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

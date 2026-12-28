@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.gamemaster4x.forge3d.data.ForgeProject
 import com.gamemaster4x.forge3d.data.ModelImporter
+import kotlin.math.abs
 import com.gamemaster4x.forge3d.data.ProjectRepository
 import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
 import com.gamemaster4x.forge3d.ui.HomeScreen
@@ -223,8 +224,20 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
+            var untouchedDefaultCubeId = -1
             if (pendingImportMode == "NEW_PROJECT") {
                 NativeEngine.resetScene(-1)
+            } else if (pendingImportMode == "ADD_TO_SCENE") {
+                val preSnap = NativeEngine.fetchSnapshot()
+                if (preSnap.objects.size == 1) {
+                    val onlyObj = preSnap.objects[0]
+                    val isDefaultCube = onlyObj.type == 0 &&
+                        onlyObj.name == "Cube" &&
+                        abs(onlyObj.px) < 0.01f && abs(onlyObj.py) < 0.01f &&
+                        abs(onlyObj.rx) < 0.1f && abs(onlyObj.ry) < 0.1f && abs(onlyObj.rz) < 0.1f &&
+                        abs(onlyObj.sx - 1f) < 0.01f && abs(onlyObj.sy - 1f) < 0.01f && abs(onlyObj.sz - 1f) < 0.01f
+                    if (isDefaultCube) untouchedDefaultCubeId = onlyObj.id
+                }
             }
 
             val result = ModelImporter.importBytes(fileName, bytes)
@@ -235,6 +248,11 @@ class MainActivity : ComponentActivity() {
                     Toast.LENGTH_LONG
                 ).show()
                 return
+            }
+            if (untouchedDefaultCubeId >= 0 && result.importedObjectIds.isNotEmpty()) {
+                NativeEngine.selectObjectById(untouchedDefaultCubeId)
+                NativeEngine.deleteSelected()
+                NativeEngine.selectObjectById(result.importedObjectIds.first())
             }
             result.thumbnails.forEach { (key, bmp) ->
                 onPbrMapLoaded?.invoke(key, bmp)
