@@ -1356,7 +1356,7 @@ fun ForgeStudioScreen(
 
                                 val vals = when (transformTab) {
                                     0 -> listOf(sel.px, sel.py, sel.pz)
-                                    1 -> listOf(sel.rx, sel.ry, sel.rz)
+                                    1 -> listOf(sel.ry, sel.rx, sel.rz) // Synced 1:1 with Red X-arc (rotateY), Green Y-arc (rotateX), Blue Z-arc (rotateZ)
                                     else -> listOf(sel.sx, sel.sy, sel.sz)
                                 }
                                 val step = when (transformTab) { 0 -> 0.25f; 1 -> 15f; else -> 0.1f }
@@ -2045,16 +2045,37 @@ fun ForgeStudioScreen(
                                     }
 
                                     1 -> {
-                                        // TAB 1: MAPS — 2-Column Grid of All 6 PBR Texture Maps
+                                        // TAB 1: PBR TEXTURES — Universal 6 PBR Texture Slots + Inline Texture Edit (UV & Normal)
                                         val mapSpecs = listOf(
-                                            Pair(0, "Albedo"),
-                                            Pair(1, "Normal"),
+                                            Pair(0, "Base Color"),
+                                            Pair(1, "Normal Map"),
                                             Pair(2, "Roughness"),
                                             Pair(3, "Metallic"),
-                                            Pair(4, "AO"),
+                                            Pair(4, "AO Map"),
                                             Pair(5, "Emission")
                                         )
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    "PBR Textures (${mat.name})",
+                                                    color = ForgeColors.TextSecondary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    "Tap + to add",
+                                                    color = ForgeColors.BlenderOrange,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                             mapSpecs.chunked(2).forEach { pairRow ->
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
@@ -2071,7 +2092,7 @@ fun ForgeStudioScreen(
                                                                 .background(Color(0xFF1A1C22))
                                                                 .border(
                                                                     1.dp,
-                                                                    if (hasMap) ForgeColors.BlenderOrange.copy(alpha = 0.7f) else ForgeColors.PanelBorder,
+                                                                    if (hasMap) ForgeColors.BlenderOrange.copy(alpha = 0.75f) else ForgeColors.PanelBorder,
                                                                     RoundedCornerShape(9.dp)
                                                                 )
                                                                 .clickable {
@@ -2125,7 +2146,7 @@ fun ForgeStudioScreen(
                                                                             onClearPbrMapThumb(mapKey)
                                                                             viewportRef?.requestRender()
                                                                             refresh()
-                                                                            showToast("$mapLabel map cleared")
+                                                                            showToast("$mapLabel cleared")
                                                                         },
                                                                     contentAlignment = Alignment.Center
                                                                 ) {
@@ -2134,6 +2155,49 @@ fun ForgeStudioScreen(
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+                                            // Inline Texture Edit (UV Tiling, Offset & Normal Strength)
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF17191E))
+                                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(8.dp))
+                                                    .padding(7.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Texture Edit (UV)", color = ForgeColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                    Text(
+                                                        "Reset",
+                                                        color = ForgeColors.BlenderOrange,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.clickable {
+                                                            pushSlot(nStr = 1f, uvSX = 1f, uvSY = 1f, uvOX = 0f, uvOY = 0f)
+                                                            showToast("UV & Normal reset")
+                                                        }
+                                                    )
+                                                }
+                                                LabeledSlider("Tile X", mat.uvScaleX, 0.2f..8.0f, String.format(Locale.US, "%.1fx", mat.uvScaleX)) { v ->
+                                                    pushSlot(uvSX = v)
+                                                }
+                                                LabeledSlider("Tile Y", mat.uvScaleY, 0.2f..8.0f, String.format(Locale.US, "%.1fx", mat.uvScaleY)) { v ->
+                                                    pushSlot(uvSY = v)
+                                                }
+                                                LabeledSlider("Offset X", mat.uvOffsetX, -1.0f..1.0f, String.format(Locale.US, "%.2f", mat.uvOffsetX)) { v ->
+                                                    pushSlot(uvOX = v)
+                                                }
+                                                LabeledSlider("Offset Y", mat.uvOffsetY, -1.0f..1.0f, String.format(Locale.US, "%.2f", mat.uvOffsetY)) { v ->
+                                                    pushSlot(uvOY = v)
+                                                }
+                                                LabeledSlider("Normal Depth", mat.normalStrength, 0.0f..2.5f, String.format(Locale.US, "%.2f", mat.normalStrength)) { v ->
+                                                    pushSlot(nStr = v)
                                                 }
                                             }
                                         }
@@ -2939,7 +3003,7 @@ private fun applySingleTransformAxis(sel: SceneObjectInfo, tab: Int, axis: Int, 
     var sx = sel.sx; var sy = sel.sy; var sz = sel.sz
     when (tab) {
         0 -> when (axis) { 0 -> px = value; 1 -> py = value; else -> pz = value }
-        1 -> when (axis) { 0 -> rx = value; 1 -> ry = value; else -> rz = value }
+        1 -> when (axis) { 0 -> ry = value; 1 -> rx = value; else -> rz = value }
         else -> when (axis) { 0 -> sx = value; 1 -> sy = value; else -> sz = value }
     }
     NativeEngine.setTransform(px, py, pz, rx, ry, rz, sx, sy, sz)

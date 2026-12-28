@@ -229,14 +229,14 @@ class MainActivity : ComponentActivity() {
                 NativeEngine.resetScene(-1)
             } else if (pendingImportMode == "ADD_TO_SCENE") {
                 val preSnap = NativeEngine.fetchSnapshot()
-                if (preSnap.objects.size == 1) {
-                    val onlyObj = preSnap.objects[0]
-                    val isDefaultCube = onlyObj.type == 0 &&
-                        onlyObj.name == "Cube" &&
-                        abs(onlyObj.px) < 0.01f && abs(onlyObj.py) < 0.01f &&
-                        abs(onlyObj.rx) < 0.1f && abs(onlyObj.ry) < 0.1f && abs(onlyObj.rz) < 0.1f &&
-                        abs(onlyObj.sx - 1f) < 0.01f && abs(onlyObj.sy - 1f) < 0.01f && abs(onlyObj.sz - 1f) < 0.01f
-                    if (isDefaultCube) untouchedDefaultCubeId = onlyObj.id
+                val meshObjs = preSnap.objects.filter { it.type == 0 }
+                if (meshObjs.size == 1) {
+                    val onlyMesh = meshObjs[0]
+                    val isDefaultCube = (onlyMesh.name == "Cube" || onlyMesh.name == "Cube.1") &&
+                        abs(onlyMesh.px) < 0.01f && abs(onlyMesh.py) < 0.01f &&
+                        abs(onlyMesh.rx) < 0.1f && abs(onlyMesh.ry) < 0.1f && abs(onlyMesh.rz) < 0.1f &&
+                        abs(onlyMesh.sx - 1f) < 0.01f && abs(onlyMesh.sy - 1f) < 0.01f && abs(onlyMesh.sz - 1f) < 0.01f
+                    if (isDefaultCube) untouchedDefaultCubeId = onlyMesh.id
                 }
             }
 

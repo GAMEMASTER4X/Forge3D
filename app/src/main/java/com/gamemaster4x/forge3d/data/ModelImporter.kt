@@ -113,37 +113,65 @@ object ModelImporter {
         }
         if (entries.isEmpty()) return ImportResult(false, summary = "Empty ZIP archive")
 
-        val glbEntry = entries.entries.firstOrNull { it.key.lowercase().endsWith(".glb") }
-        if (glbEntry != null) {
-            return importGlb(glbEntry.value, glbEntry.key.substringAfterLast('/').substringBeforeLast('.'), entries)
+        // Phase 1.13.5-part4: Multi-Asset ZIP Bundle Importer
+        // Collect ALL supported 3D models inside the ZIP (.glb, .gltf, .obj, .ply, .stl)
+        // Skip unsupported/junk files automatically, and de-duplicate same-stem .glb vs .gltf/.obj in the same folder!
+        val supportedExts = listOf("glb", "gltf", "obj", "ply", "stl")
+        val priority = mapOf("glb" to 0, "gltf" to 1, "obj" to 2, "ply" to 3, "stl" to 4)
+
+        val candidatesByStem = LinkedHashMap<String, Pair<String, ByteArray>>()
+        for ((path, data) in entries) {
+            val fileOnly = path.substringAfterLast('/')
+            if (fileOnly.startsWith(".")) continue
+            val ext = fileOnly.substringAfterLast('.', "").lowercase()
+            if (ext !in supportedExts) continue
+            val stemKey = path.substringBeforeLast('.').lowercase()
+            val existing = candidatesByStem[stemKey]
+            if (existing == null) {
+                candidatesByStem[stemKey] = path to data
+            } else {
+                val curExt = existing.first.substringAfterLast('.', "").lowercase()
+                if ((priority[ext] ?: 9) < (priority[curExt] ?: 9)) {
+                    candidatesByStem[stemKey] = path to data
+                }
+            }
         }
-        val gltfEntry = entries.entries.firstOrNull { it.key.lowercase().endsWith(".gltf") }
-        if (gltfEntry != null) {
-            return importGltfJson(
-                gltfEntry.value.toString(Charsets.UTF_8),
-                null,
-                gltfEntry.key.substringAfterLast('/').substringBeforeLast('.'),
-                entries
-            )
+
+        if (candidatesByStem.isEmpty()) {
+            return ImportResult(false, summary = "No supported 3D model found inside ZIP")
         }
-        val objEntry = entries.entries.firstOrNull { it.key.lowercase().endsWith(".obj") }
-        if (objEntry != null) {
-            return importObjWithMtl(
-                objEntry.value.toString(Charsets.UTF_8),
-                objEntry.key.substringAfterLast('/').substringBeforeLast('.'),
-                entries
-            )
+
+        val allIds = mutableListOf<Int>()
+        val allThumbs = LinkedHashMap<String, Bitmap>()
+        var importedFiles = 0
+
+        for ((path, data) in candidatesByStem.values) {
+            val ext = path.substringAfterLast('.', "").lowercase()
+            val modelName = path.substringAfterLast('/').substringBeforeLast('.').ifBlank { baseName }
+            val res = when (ext) {
+                "glb" -> importGlb(data, modelName, entries)
+                "gltf" -> importGltfJson(data.toString(Charsets.UTF_8), null, modelName, entries)
+                "obj" -> importObjWithMtl(data.toString(Charsets.UTF_8), modelName, entries)
+                "ply" -> importPly(data, modelName)
+                "stl" -> {
+                    val id = NativeEngine.importSTL(data, modelName)
+                    ImportResult(id >= 0, if (id >= 0) listOf(id) else emptyList(), summary = "STL")
+                }
+                else -> ImportResult(false)
+            }
+            if (res.success) {
+                importedFiles++
+                allIds.addAll(res.importedObjectIds)
+                allThumbs.putAll(res.thumbnails)
+            }
         }
-        val plyEntry = entries.entries.firstOrNull { it.key.lowercase().endsWith(".ply") }
-        if (plyEntry != null) {
-            return importPly(plyEntry.value, plyEntry.key.substringAfterLast('/').substringBeforeLast('.'))
+
+        return if (importedFiles > 0) {
+            val label = if (importedFiles == 1) "${allIds.size} mesh(es) imported" else "$importedFiles models (${allIds.size} meshes) imported from ZIP"
+            ImportResult(true, allIds, allThumbs, summary = label)
+        } else {
+            ImportResult(false, summary = "Could not import models from ZIP")
         }
-        val stlEntry = entries.entries.firstOrNull { it.key.lowercase().endsWith(".stl") }
-        if (stlEntry != null) {
-            val id = NativeEngine.importSTL(stlEntry.value, stlEntry.key.substringAfterLast('/').substringBeforeLast('.'))
-            return ImportResult(id >= 0, if (id >= 0) listOf(id) else emptyList(), summary = "STL imported from ZIP")
-        }
-        return ImportResult(false, summary = "No supported 3D model found inside ZIP")
     }
 
     private fun resolveExternalResource(uri: String, zipEntries: Map<String, ByteArray>): ByteArray? {
