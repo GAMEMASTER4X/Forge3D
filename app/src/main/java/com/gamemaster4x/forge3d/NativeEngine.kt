@@ -184,6 +184,16 @@ object NativeEngine {
     external fun applyArrayModifier(axis: Int, count: Int, offset: Float): Boolean
     external fun applySolidifyModifier(thickness: Float): Boolean
     external fun applyDecimateModifier()
+    external fun setMirrorPreview(enabled: Boolean, signedAxis: Int, pivotOffset: Float, weldSeam: Boolean, selectionOnly: Boolean)
+    external fun applySmartMirror(signedAxis: Int, pivotOffset: Float, weldSeam: Boolean, bisect: Boolean): Boolean
+    external fun applySubdivideMesh(): Boolean
+    external fun applyInsetFaces(amount: Float): Boolean
+    external fun applyMergeByDistance(threshold: Float): Boolean
+    external fun applyExtrudeMesh(amount: Float): Boolean
+    external fun applyBevelMesh(amount: Float): Boolean
+    external fun applyLoopCutMesh(axis: Int, offset: Float): Boolean
+    external fun applySpinMesh(axis: Int, steps: Int): Boolean
+    external fun applyBridgeMesh(): Boolean
 
     external fun setAppMode(mode: Int)
     external fun setEditSubMode(subMode: Int)

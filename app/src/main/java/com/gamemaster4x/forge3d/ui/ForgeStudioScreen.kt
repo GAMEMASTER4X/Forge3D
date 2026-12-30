@@ -183,6 +183,10 @@ fun ForgeStudioScreen(
     var appMode by remember { mutableIntStateOf(0) }        // 0=Whole Object, 1=Mesh Sub-Edit
     var editSubMode by remember { mutableIntStateOf(0) }    // 0=Vertex, 1=Edge, 2=Face
     var activeQuickEditTool by remember { mutableIntStateOf(-1) } // 0=Extrude, 1=Bevel, 2=LoopCut, 3=Knife
+    var quickExtrudeDist by remember { mutableFloatStateOf(0.45f) }
+    var quickBevelAmt by remember { mutableFloatStateOf(0.16f) }
+    var quickCutAxis by remember { mutableIntStateOf(0) } // 0=X, 1=Y, 2=Z
+    var quickCutOffset by remember { mutableFloatStateOf(0.0f) }
     var activeTool by remember { mutableIntStateOf(initialTool) } // 0=Select, 1=Move, 2=Rotate, 3=Scale
     var shadingMode by remember { mutableIntStateOf(2) }    // 0=Wire, 1=Solid, 2=Shaded, 3=MatCap
     var isOrtho by remember { mutableStateOf(false) }
@@ -1080,9 +1084,7 @@ fun ForgeStudioScreen(
                                         NativeEngine.setEditSubMode(2)
                                         viewportRef?.requestRender()
                                     }
-                                    if (next >= 0) {
-                                        showToast("$lbl ready · Interactive mesh editing expands in Phase 1.14")
-                                    }
+                                    // Live C++17 inline action bar opens right below the 7-tool bar!
                                 }
                             }
                             .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -1093,6 +1095,128 @@ fun ForgeStudioScreen(
                         Text(lbl, color = if (active) ForgeColors.BlenderOrange else ForgeColors.TextPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
                     }
                 }
+            }
+        }
+
+        // 3B-2. Live C++17 Quick-Action Bar for Extrude / Bevel / Loop Cut / Knife
+        AnimatedVisibility(
+            visible = studioMode == 0 && activeQuickEditTool >= 0 && sel?.type == 0,
+            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -it / 3 },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 3 },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 10.dp, top = 84.dp, end = 120.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ForgeColors.PanelElevated.copy(alpha = 0.96f))
+                    .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.55f), RoundedCornerShape(9.dp))
+                    .blockViewportTouch()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when (activeQuickEditTool) {
+                    0 -> {
+                        Text("Extrude ${String.format("%.2fm", quickExtrudeDist)}", color = ForgeColors.BlenderOrange, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        Slider(
+                            value = quickExtrudeDist,
+                            onValueChange = { quickExtrudeDist = it },
+                            valueRange = -1.2f..1.5f,
+                            modifier = Modifier.width(105.dp).height(20.dp),
+                            colors = SliderDefaults.colors(thumbColor = ForgeColors.BlenderOrange, activeTrackColor = ForgeColors.BlenderOrange, inactiveTrackColor = Color(0xFF282D38))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ForgeColors.BlenderOrange)
+                                .clickable {
+                                    ForgeSoundEngine.play(UiSfx.PRIMARY)
+                                    val ok = NativeEngine.applyExtrudeMesh(quickExtrudeDist)
+                                    viewportRef?.requestRender()
+                                    refresh()
+                                    showToast(if (ok) "Extruded ${String.format("%.2fm", quickExtrudeDist)}" else "Select unlocked mesh", !ok)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Apply", color = Color(0xFF111318), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    1 -> {
+                        Text("Bevel ${String.format("%.2f", quickBevelAmt)}", color = ForgeColors.BlenderOrange, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        Slider(
+                            value = quickBevelAmt,
+                            onValueChange = { quickBevelAmt = it },
+                            valueRange = 0.05f..0.32f,
+                            modifier = Modifier.width(105.dp).height(20.dp),
+                            colors = SliderDefaults.colors(thumbColor = ForgeColors.BlenderOrange, activeTrackColor = ForgeColors.BlenderOrange, inactiveTrackColor = Color(0xFF282D38))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ForgeColors.BlenderOrange)
+                                .clickable {
+                                    ForgeSoundEngine.play(UiSfx.PRIMARY)
+                                    val ok = NativeEngine.applyBevelMesh(quickBevelAmt)
+                                    viewportRef?.requestRender()
+                                    refresh()
+                                    showToast(if (ok) "Bevel applied" else "Bevel skipped", !ok)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Apply", color = Color(0xFF111318), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    2, 3 -> {
+                        val toolTitle = if (activeQuickEditTool == 2) "Loop Cut" else "Knife Slice"
+                        Text(toolTitle, color = ForgeColors.BlenderOrange, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        listOf("X", "Y", "Z").forEachIndexed { ax, lbl ->
+                            val on = quickCutAxis == ax
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (on) ForgeColors.OrangeSoft else Color(0xFF181C24))
+                                    .border(1.dp, if (on) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(5.dp))
+                                    .clickable { ForgeSoundEngine.play(UiSfx.TAB); quickCutAxis = ax }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(lbl, color = if (on) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Slider(
+                            value = quickCutOffset,
+                            onValueChange = { quickCutOffset = it },
+                            valueRange = -0.8f..0.8f,
+                            modifier = Modifier.width(82.dp).height(20.dp),
+                            colors = SliderDefaults.colors(thumbColor = ForgeColors.BlenderOrange, activeTrackColor = ForgeColors.BlenderOrange, inactiveTrackColor = Color(0xFF282D38))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ForgeColors.BlenderOrange)
+                                .clickable {
+                                    ForgeSoundEngine.play(UiSfx.PRIMARY)
+                                    val ok = NativeEngine.applyLoopCutMesh(quickCutAxis, quickCutOffset)
+                                    viewportRef?.requestRender()
+                                    refresh()
+                                    showToast(if (ok) "$toolTitle applied" else "Cut plane missed mesh", !ok)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Cut", color = Color(0xFF111318), fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                ForgeIcon(
+                    ForgeIconType.CLOSE,
+                    ForgeColors.TextSecondary,
+                    12.dp,
+                    Modifier.clickable {
+                        ForgeSoundEngine.play(UiSfx.CLOSE)
+                        activeQuickEditTool = -1
+                    }
+                )
             }
         }
 

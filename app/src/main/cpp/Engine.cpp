@@ -817,8 +817,13 @@ void ForgeEngine::onDrawFrame() {
             }
         }
 
-        if (auto* sel = findSelected(); sel && sel->visible && (sel->objectType != 0 || !sel->vertices.empty()) && activeTool_ >= 1 && activeTool_ <= 3) {
-            drawGizmo(sel->position, vp);
+        if (auto* sel = findSelected(); sel && sel->visible) {
+            if (mirrorPreviewEnabled_ && sel->objectType == 0 && !sel->vertices.empty()) {
+                drawMirrorHologram(*sel, vp);
+            }
+            if ((sel->objectType != 0 || !sel->vertices.empty()) && activeTool_ >= 1 && activeTool_ <= 3) {
+                drawGizmo(sel->position, vp);
+            }
         }
     }
 }
@@ -2826,6 +2831,188 @@ void ForgeEngine::applyDecimateModifier() {
         pushUndoSnapshot();
         forge::applyDecimateModifier(*sel);
     }
+}
+
+// Phase 1.13.6 Part 4: Live Cyan Hologram Mirror + Glowing Orange Laser Seam
+void ForgeEngine::drawMirrorHologram(const SceneObject& obj, const Mat4& vp) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return;
+    int axis3 = std::clamp(mirrorSignedAxis_ / 2, 0, 2);
+    float piv = mirrorPivotOffset_;
+    Mat4 model = obj.getModelMatrix();
+
+    auto transformPt = [&](float lx, float ly, float lz) -> Vec3 {
+        return Vec3{
+            model.m[0] * lx + model.m[4] * ly + model.m[8] * lz + model.m[12],
+            model.m[1] * lx + model.m[5] * ly + model.m[9] * lz + model.m[13],
+            model.m[2] * lx + model.m[6] * ly + model.m[10] * lz + model.m[14]
+        };
+    };
+
+    auto mirrorLocal = [&](const Vertex& v) -> Vec3 {
+        float lx = v.x, ly = v.y, lz = v.z;
+        if (axis3 == 0) lx = 2.0f * piv - lx;
+        else if (axis3 == 1) ly = 2.0f * piv - ly;
+        else lz = 2.0f * piv - lz;
+        return transformPt(lx, ly, lz);
+    };
+
+    std::vector<size_t> triList;
+    if (mirrorSelectionOnly_) {
+        triList = collectSelectedFaceTriangles(obj);
+    }
+    bool useSubset = mirrorSelectionOnly_ && !triList.empty();
+
+    std::vector<float> fillVerts;
+    std::vector<float> wireVerts;
+    size_t maxTris = std::min<size_t>(useSubset ? triList.size() : (obj.indices.size() / 3), 12000);
+    fillVerts.reserve(maxTris * 9);
+    wireVerts.reserve(maxTris * 18);
+
+    float minA = 1e9f, maxA = -1e9f, minB = 1e9f, maxB = -1e9f;
+    for (const auto& v : obj.vertices) {
+        float a = (axis3 == 0) ? v.y : v.x;
+        float b = (axis3 == 2) ? v.y : v.z;
+        minA = std::min(minA, a); maxA = std::max(maxA, a);
+        minB = std::min(minB, b); maxB = std::max(maxB, b);
+    }
+    float padA = std::max(0.18f, (maxA - minA) * 0.14f);
+    float padB = std::max(0.18f, (maxB - minB) * 0.14f);
+    minA -= padA; maxA += padA; minB -= padB; maxB += padB;
+
+    for (size_t k = 0; k < maxTris; ++k) {
+        size_t ti = useSubset ? (triList[k] * 3) : (k * 3);
+        if (ti + 2 >= obj.indices.size()) continue;
+        Vec3 p0 = mirrorLocal(obj.vertices[obj.indices[ti]]);
+        Vec3 p1 = mirrorLocal(obj.vertices[obj.indices[ti + 1]]);
+        Vec3 p2 = mirrorLocal(obj.vertices[obj.indices[ti + 2]]);
+        fillVerts.insert(fillVerts.end(), {p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z});
+        wireVerts.insert(wireVerts.end(), {
+            p0.x, p0.y, p0.z, p1.x, p1.y, p1.z,
+            p1.x, p1.y, p1.z, p2.x, p2.y, p2.z,
+            p2.x, p2.y, p2.z, p0.x, p0.y, p0.z
+        });
+    }
+
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    if (!fillVerts.empty()) {
+        drawGizmoMesh(fillVerts, {0.14f, 0.84f, 1.0f}, 0.22f, vp, GL_TRIANGLES);
+    }
+    if (!wireVerts.empty()) {
+        glLineWidth(1.3f);
+        drawGizmoMesh(wireVerts, {0.26f, 0.94f, 1.0f}, 0.78f, vp, GL_LINES);
+    }
+    auto seamPt = [&](float a, float b) -> Vec3 {
+        if (axis3 == 0) return transformPt(piv, a, b);
+        if (axis3 == 1) return transformPt(a, piv, b);
+        return transformPt(a, b, piv);
+    };
+    Vec3 c0 = seamPt(minA, minB), c1 = seamPt(maxA, minB), c2 = seamPt(maxA, maxB), c3 = seamPt(minA, maxB);
+    Vec3 topBase = seamPt((minA + maxA) * 0.5f, maxB);
+    Vec3 topMid = seamPt((minA + maxA) * 0.5f, maxB + 0.14f);
+    std::vector<float> seamLines = {
+        c0.x, c0.y, c0.z, c1.x, c1.y, c1.z,
+        c1.x, c1.y, c1.z, c2.x, c2.y, c2.z,
+        c2.x, c2.y, c2.z, c3.x, c3.y, c3.z,
+        c3.x, c3.y, c3.z, c0.x, c0.y, c0.z,
+        topBase.x, topBase.y, topBase.z, topMid.x, topMid.y, topMid.z
+    };
+    glLineWidth(2.4f);
+    drawGizmoMesh(seamLines, {1.0f, 0.55f, 0.16f}, 0.95f, vp, GL_LINES);
+    glLineWidth(1.0f);
+    glDepthMask(GL_TRUE);
+}
+
+void ForgeEngine::setMirrorPreview(bool enabled, int signedAxis, float pivotOffset, bool weldSeam, bool selectionOnly) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    mirrorPreviewEnabled_ = enabled;
+    mirrorSignedAxis_ = std::clamp(signedAxis, 0, 5);
+    mirrorPivotOffset_ = std::clamp(pivotOffset, -5.0f, 5.0f);
+    mirrorWeldSeam_ = weldSeam;
+    mirrorSelectionOnly_ = selectionOnly;
+}
+
+bool ForgeEngine::applySmartMirror(int signedAxis, float pivotOffset, bool weldSeam, bool bisect) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        bool ok = forge::applySmartMirror(*sel, signedAxis, pivotOffset, weldSeam, bisect);
+        mirrorPreviewEnabled_ = false;
+        return ok;
+    }
+    return false;
+}
+
+bool ForgeEngine::applySubdivideMesh() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applySubdivideMesh(*sel);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyInsetFaces(float amount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyInsetFaces(*sel, amount);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyMergeByDistance(float threshold) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyMergeByDistance(*sel, threshold);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyExtrudeMesh(float amount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyExtrudeMesh(*sel, amount);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyBevelMesh(float amount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyBevelMesh(*sel, amount);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyLoopCutMesh(int axis, float offset) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyLoopCutMesh(*sel, axis, offset);
+    }
+    return false;
+}
+
+bool ForgeEngine::applySpinMesh(int axis, int steps) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applySpinMesh(*sel, axis, steps);
+    }
+    return false;
+}
+
+bool ForgeEngine::applyBridgeMesh() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
+        pushUndoSnapshot();
+        return forge::applyBridgeMesh(*sel);
+    }
+    return false;
 }
 
 void ForgeEngine::setAppMode(int mode) { std::lock_guard<std::mutex> l(mutex_); appMode_ = mode; }

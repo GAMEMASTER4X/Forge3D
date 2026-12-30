@@ -223,59 +223,129 @@ fun ForgeIcon(
                 drawPath(arrow, tint)
             }
             ForgeIconType.EXTRUDE -> {
-                drawRoundRect(tint.copy(alpha = 0.20f), Offset(w * 0.18f, h * 0.44f), Size(w * 0.46f, h * 0.40f), CornerRadius(w * 0.06f))
-                drawRoundRect(tint, Offset(w * 0.18f, h * 0.44f), Size(w * 0.46f, h * 0.40f), CornerRadius(w * 0.06f), style = stroke)
-                drawLine(tint, Offset(w * 0.44f, h * 0.52f), Offset(w * 0.78f, h * 0.20f), s, StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(w * 0.60f, h * 0.18f); lineTo(w * 0.82f, h * 0.18f); lineTo(w * 0.82f, h * 0.40f); close()
+                // 3D Blender-style Isometric Cube with glowing orange extruded top block + upward arrow
+                val baseCube = Path().apply {
+                    moveTo(w * 0.16f, h * 0.60f); lineTo(w * 0.50f, h * 0.76f)
+                    lineTo(w * 0.84f, h * 0.60f); lineTo(w * 0.84f, h * 0.76f)
+                    lineTo(w * 0.50f, h * 0.92f); lineTo(w * 0.16f, h * 0.76f); close()
                 }
-                drawPath(arrow, tint)
+                drawPath(baseCube, tint.copy(alpha = 0.24f))
+                drawPath(baseCube, tint, style = stroke)
+                // Glowing extruded top face
+                val topFace = Path().apply {
+                    moveTo(w * 0.50f, h * 0.18f); lineTo(w * 0.80f, h * 0.32f)
+                    lineTo(w * 0.50f, h * 0.46f); lineTo(w * 0.20f, h * 0.32f); close()
+                }
+                drawPath(topFace, ForgeColors.BlenderOrange.copy(alpha = 0.85f))
+                drawPath(topFace, ForgeColors.BlenderOrange, style = stroke)
+                // Vertical extrusion guide walls
+                drawLine(ForgeColors.BlenderOrange.copy(alpha = 0.75f), Offset(w * 0.20f, h * 0.32f), Offset(w * 0.20f, h * 0.58f), s * 0.9f)
+                drawLine(ForgeColors.BlenderOrange.copy(alpha = 0.75f), Offset(w * 0.80f, h * 0.32f), Offset(w * 0.80f, h * 0.58f), s * 0.9f)
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.50f, h * 0.46f), Offset(w * 0.50f, h * 0.74f), s * 0.95f)
             }
             ForgeIconType.INSET -> {
-                drawRoundRect(tint, Offset(w * 0.14f, h * 0.14f), Size(w * 0.72f, h * 0.72f), CornerRadius(w * 0.06f), style = stroke)
-                drawRoundRect(tint.copy(alpha = 0.25f), Offset(w * 0.32f, h * 0.32f), Size(w * 0.36f, h * 0.36f), CornerRadius(w * 0.04f))
-                drawRoundRect(tint, Offset(w * 0.32f, h * 0.32f), Size(w * 0.36f, h * 0.36f), CornerRadius(w * 0.04f), style = stroke)
+                // 3D Isometric Face with glowing orange inset inner diamond + corner bridges
+                val outer = Path().apply {
+                    moveTo(w * 0.50f, h * 0.14f); lineTo(w * 0.88f, h * 0.50f)
+                    lineTo(w * 0.50f, h * 0.86f); lineTo(w * 0.12f, h * 0.50f); close()
+                }
+                val inner = Path().apply {
+                    moveTo(w * 0.50f, h * 0.32f); lineTo(w * 0.68f, h * 0.50f)
+                    lineTo(w * 0.50f, h * 0.68f); lineTo(w * 0.32f, h * 0.50f); close()
+                }
+                drawPath(outer, tint.copy(alpha = 0.16f))
+                drawPath(outer, tint, style = stroke)
+                drawPath(inner, ForgeColors.BlenderOrange.copy(alpha = 0.75f))
+                drawPath(inner, ForgeColors.BlenderOrange, style = stroke)
+                drawLine(tint.copy(alpha = 0.65f), Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.32f), s * 0.8f)
+                drawLine(tint.copy(alpha = 0.65f), Offset(w * 0.88f, h * 0.50f), Offset(w * 0.68f, h * 0.50f), s * 0.8f)
+                drawLine(tint.copy(alpha = 0.65f), Offset(w * 0.50f, h * 0.86f), Offset(w * 0.50f, h * 0.68f), s * 0.8f)
+                drawLine(tint.copy(alpha = 0.65f), Offset(w * 0.12f, h * 0.50f), Offset(w * 0.32f, h * 0.50f), s * 0.8f)
             }
             ForgeIconType.BEVEL -> {
-                val p = Path().apply {
-                    moveTo(w * 0.18f, h * 0.34f); lineTo(w * 0.36f, h * 0.16f)
-                    lineTo(w * 0.82f, h * 0.16f); lineTo(w * 0.82f, h * 0.66f)
-                    lineTo(w * 0.64f, h * 0.84f); lineTo(w * 0.18f, h * 0.84f); close()
+                // 3D Cube with highlighted orange chamfered corner strip
+                val body = Path().apply {
+                    moveTo(w * 0.18f, h * 0.32f); lineTo(w * 0.50f, h * 0.14f)
+                    lineTo(w * 0.82f, h * 0.32f); lineTo(w * 0.82f, h * 0.70f)
+                    lineTo(w * 0.50f, h * 0.88f); lineTo(w * 0.18f, h * 0.70f); close()
                 }
-                drawPath(p, tint.copy(alpha = 0.16f))
-                drawPath(p, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.64f, h * 0.44f), s * 0.9f, StrokeCap.Round)
+                drawPath(body, tint.copy(alpha = 0.18f))
+                drawPath(body, tint, style = stroke)
+                val chamfer = Path().apply {
+                    moveTo(w * 0.38f, h * 0.42f); lineTo(w * 0.62f, h * 0.42f)
+                    lineTo(w * 0.62f, h * 0.80f); lineTo(w * 0.38f, h * 0.80f); close()
+                }
+                drawPath(chamfer, ForgeColors.BlenderOrange.copy(alpha = 0.82f))
+                drawPath(chamfer, ForgeColors.BlenderOrange, style = stroke)
+                drawLine(tint, Offset(w * 0.18f, h * 0.32f), Offset(w * 0.38f, h * 0.42f), s * 0.85f)
+                drawLine(tint, Offset(w * 0.82f, h * 0.32f), Offset(w * 0.62f, h * 0.42f), s * 0.85f)
             }
             ForgeIconType.LOOP_CUT -> {
-                drawRoundRect(tint, Offset(w * 0.16f, h * 0.18f), Size(w * 0.68f, h * 0.64f), CornerRadius(w * 0.08f), style = stroke)
-                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.50f, h * 0.12f), Offset(w * 0.50f, h * 0.88f), s * 1.15f, StrokeCap.Round)
+                // 3D Isometric Cube sliced all around by a glowing orange loop cut ring
+                val cube = Path().apply {
+                    moveTo(w * 0.50f, h * 0.14f); lineTo(w * 0.86f, h * 0.32f)
+                    lineTo(w * 0.86f, h * 0.68f); lineTo(w * 0.50f, h * 0.86f)
+                    lineTo(w * 0.14f, h * 0.68f); lineTo(w * 0.14f, h * 0.32f); close()
+                }
+                drawPath(cube, tint.copy(alpha = 0.16f))
+                drawPath(cube, tint, style = stroke)
+                val loopRing = Path().apply {
+                    moveTo(w * 0.32f, h * 0.23f); lineTo(w * 0.68f, h * 0.41f); lineTo(w * 0.68f, h * 0.77f)
+                }
+                drawPath(loopRing, ForgeColors.BlenderOrange, style = Stroke(s * 1.35f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(ForgeColors.BlenderOrange, w * 0.06f, Offset(w * 0.68f, h * 0.41f))
             }
             ForgeIconType.KNIFE -> {
-                drawLine(tint, Offset(w * 0.20f, h * 0.80f), Offset(w * 0.78f, h * 0.22f), s * 1.3f, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.54f, h * 0.22f), Offset(w * 0.78f, h * 0.22f), s, StrokeCap.Round)
+                // Sharp Blender-style scalpel blade slicing an orange dotted cut line across a mesh face
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.14f, h * 0.80f), Offset(w * 0.56f, h * 0.80f), s * 1.1f, StrokeCap.Round)
+                drawCircle(ForgeColors.BlenderOrange, w * 0.065f, Offset(w * 0.16f, h * 0.80f))
+                val blade = Path().apply {
+                    moveTo(w * 0.32f, h * 0.74f); lineTo(w * 0.52f, h * 0.46f)
+                    lineTo(w * 0.64f, h * 0.54f); close()
+                }
+                drawPath(blade, Color(0xFFE6ECF5))
+                val handle = Path().apply {
+                    moveTo(w * 0.52f, h * 0.46f); lineTo(w * 0.76f, h * 0.16f)
+                    lineTo(w * 0.88f, h * 0.24f); lineTo(w * 0.64f, h * 0.54f); close()
+                }
+                drawPath(handle, ForgeColors.BlenderOrange)
             }
             ForgeIconType.SUBDIVIDE -> {
-                drawRect(tint.copy(alpha = 0.14f), Offset(w * 0.16f, h * 0.16f), Size(w * 0.68f, h * 0.68f))
-                drawRect(tint, Offset(w * 0.16f, h * 0.16f), Size(w * 0.68f, h * 0.68f), style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.16f), Offset(w * 0.50f, h * 0.84f), s * 0.8f)
-                drawLine(tint, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.84f, h * 0.50f), s * 0.8f)
+                // 3D Isometric Grid Face subdivided into 4 clean quadrants with orange cross lines
+                val quad = Path().apply {
+                    moveTo(w * 0.50f, h * 0.14f); lineTo(w * 0.86f, h * 0.50f)
+                    lineTo(w * 0.50f, h * 0.86f); lineTo(w * 0.14f, h * 0.50f); close()
+                }
+                drawPath(quad, tint.copy(alpha = 0.18f))
+                drawPath(quad, tint, style = stroke)
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.32f, h * 0.32f), Offset(w * 0.68f, h * 0.68f), s * 1.05f)
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.68f, h * 0.32f), Offset(w * 0.32f, h * 0.68f), s * 1.05f)
+                drawCircle(ForgeColors.BlenderOrange, w * 0.06f, Offset(w * 0.50f, h * 0.50f))
             }
             ForgeIconType.BRIDGE -> {
-                drawRect(tint.copy(alpha = 0.2f), Offset(w * 0.12f, h * 0.24f), Size(w * 0.22f, h * 0.52f))
-                drawRect(tint, Offset(w * 0.12f, h * 0.24f), Size(w * 0.22f, h * 0.52f), style = stroke)
-                drawRect(tint.copy(alpha = 0.2f), Offset(w * 0.66f, h * 0.24f), Size(w * 0.22f, h * 0.52f))
-                drawRect(tint, Offset(w * 0.66f, h * 0.24f), Size(w * 0.22f, h * 0.52f), style = stroke)
-                drawLine(tint, Offset(w * 0.34f, h * 0.36f), Offset(w * 0.66f, h * 0.36f), s)
-                drawLine(tint, Offset(w * 0.34f, h * 0.64f), Offset(w * 0.66f, h * 0.64f), s)
+                // Two 3D faces connected by a glowing orange bridge span
+                drawRoundRect(tint.copy(alpha = 0.24f), Offset(w * 0.10f, h * 0.22f), Size(w * 0.22f, h * 0.56f), CornerRadius(w * 0.05f))
+                drawRoundRect(tint, Offset(w * 0.10f, h * 0.22f), Size(w * 0.22f, h * 0.56f), CornerRadius(w * 0.05f), style = stroke)
+                drawRoundRect(tint.copy(alpha = 0.24f), Offset(w * 0.68f, h * 0.22f), Size(w * 0.22f, h * 0.56f), CornerRadius(w * 0.05f))
+                drawRoundRect(tint, Offset(w * 0.68f, h * 0.22f), Size(w * 0.22f, h * 0.56f), CornerRadius(w * 0.05f), style = stroke)
+                drawRect(ForgeColors.BlenderOrange.copy(alpha = 0.35f), Offset(w * 0.32f, h * 0.34f), Size(w * 0.36f, h * 0.32f))
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.32f, h * 0.34f), Offset(w * 0.68f, h * 0.34f), s * 1.1f)
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.32f, h * 0.66f), Offset(w * 0.68f, h * 0.66f), s * 1.1f)
             }
             ForgeIconType.SPIN -> {
-                drawArc(tint, 0f, 240f, false, Offset(w * 0.20f, h * 0.20f), Size(w * 0.60f, h * 0.60f), style = stroke)
-                drawCircle(tint, w * 0.09f, Offset(w * 0.50f, h * 0.50f))
+                drawArc(ForgeColors.BlenderOrange, -40f, 260f, false, Offset(w * 0.18f, h * 0.18f), Size(w * 0.64f, h * 0.64f), style = Stroke(s * 1.2f, cap = StrokeCap.Round))
+                drawCircle(tint, w * 0.10f, Offset(w * 0.50f, h * 0.50f))
+                val tip = Path().apply {
+                    moveTo(w * 0.72f, h * 0.16f); lineTo(w * 0.86f, h * 0.32f); lineTo(w * 0.66f, h * 0.34f); close()
+                }
+                drawPath(tip, ForgeColors.BlenderOrange)
             }
             ForgeIconType.MERGE -> {
-                drawLine(tint, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.40f, h * 0.50f), s, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.84f, h * 0.50f), Offset(w * 0.60f, h * 0.50f), s, StrokeCap.Round)
-                drawCircle(ForgeColors.BlenderOrange, w * 0.12f, Offset(w * 0.50f, h * 0.50f))
+                drawLine(tint, Offset(w * 0.14f, h * 0.22f), Offset(w * 0.44f, h * 0.46f), s, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.86f, h * 0.22f), Offset(w * 0.56f, h * 0.46f), s, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.14f, h * 0.78f), Offset(w * 0.44f, h * 0.54f), s, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.86f, h * 0.78f), Offset(w * 0.56f, h * 0.54f), s, StrokeCap.Round)
+                drawCircle(ForgeColors.BlenderOrange, w * 0.14f, Offset(w * 0.50f, h * 0.50f))
             }
             ForgeIconType.VERTEX -> {
                 drawIsoCubeOutline(w, h, tint.copy(alpha = 0.78f), thinStroke)
@@ -339,11 +409,20 @@ fun ForgeIcon(
                 drawCircle(tint, w * 0.11f, Offset(w * 0.38f, h * 0.36f))
             }
             ForgeIconType.MIRROR -> {
-                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), s, StrokeCap.Round)
-                drawRect(tint.copy(alpha = 0.18f), Offset(w * 0.16f, h * 0.28f), Size(w * 0.22f, h * 0.44f))
-                drawRect(tint, Offset(w * 0.16f, h * 0.28f), Size(w * 0.22f, h * 0.44f), style = stroke)
-                drawRect(tint.copy(alpha = 0.18f), Offset(w * 0.62f, h * 0.28f), Size(w * 0.22f, h * 0.44f))
-                drawRect(tint, Offset(w * 0.62f, h * 0.28f), Size(w * 0.22f, h * 0.44f), style = stroke)
+                // Signature Forge3D Hologram Mirror Icon: Solid Left Half + Orange Laser Seam + Cyan Hologram Right Half
+                val leftHalf = Path().apply {
+                    moveTo(w * 0.44f, h * 0.20f); lineTo(w * 0.14f, h * 0.36f)
+                    lineTo(w * 0.14f, h * 0.68f); lineTo(w * 0.44f, h * 0.80f); close()
+                }
+                val rightHolo = Path().apply {
+                    moveTo(w * 0.56f, h * 0.20f); lineTo(w * 0.86f, h * 0.36f)
+                    lineTo(w * 0.86f, h * 0.68f); lineTo(w * 0.56f, h * 0.80f); close()
+                }
+                drawPath(leftHalf, tint.copy(alpha = 0.30f))
+                drawPath(leftHalf, tint, style = stroke)
+                drawPath(rightHolo, Color(0xFF28D8FF).copy(alpha = 0.28f))
+                drawPath(rightHolo, Color(0xFF28D8FF), style = stroke)
+                drawLine(ForgeColors.BlenderOrange, Offset(w * 0.50f, h * 0.10f), Offset(w * 0.50f, h * 0.90f), s * 1.25f, StrokeCap.Round)
             }
             ForgeIconType.SUBSURF -> {
                 drawRoundRect(tint.copy(alpha = 0.18f), Offset(w * 0.18f, h * 0.18f), Size(w * 0.64f, h * 0.64f), CornerRadius(w * 0.24f))

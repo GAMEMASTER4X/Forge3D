@@ -101,6 +101,16 @@ public:
     bool applyArrayModifier(int axis, int count, float offset);
     bool applySolidifyModifier(float thickness);
     void applyDecimateModifier();
+    void setMirrorPreview(bool enabled, int signedAxis, float pivotOffset, bool weldSeam, bool selectionOnly);
+    bool applySmartMirror(int signedAxis, float pivotOffset, bool weldSeam, bool bisect);
+    bool applySubdivideMesh();
+    bool applyInsetFaces(float amount);
+    bool applyMergeByDistance(float threshold);
+    bool applyExtrudeMesh(float amount);
+    bool applyBevelMesh(float amount);
+    bool applyLoopCutMesh(int axis, float offset);
+    bool applySpinMesh(int axis, int steps);
+    bool applyBridgeMesh();
 
     // Modes, Overlays & Studio Backdrop
     void setAppMode(int mode);            // 0=Object, 1=Edit
@@ -169,6 +179,13 @@ private:
     int nextCameraNum_ = 1;
     int nextLightNum_ = 1;
 
+    // Smart Hologram Mirror Live Preview state (Phase 1.13.6 Part 4)
+    bool mirrorPreviewEnabled_ = false;
+    int mirrorSignedAxis_ = 0;
+    float mirrorPivotOffset_ = 0.0f;
+    bool mirrorWeldSeam_ = true;
+    bool mirrorSelectionOnly_ = false;
+
     // Undo/Redo stacks
     std::vector<std::vector<SceneObject>> undoStack_;
     std::vector<std::vector<SceneObject>> redoStack_;
@@ -207,6 +224,7 @@ private:
     void screenRayWorld(float normX, float normY, Vec3& outOrigin, Vec3& outDir) const;
     void drawCameraWireframe(const SceneObject& obj, const Mat4& vp, bool isSelected);
     void drawLightWireframe(const SceneObject& obj, const Mat4& vp, const Vec3& camPos, bool isSelected);
+    void drawMirrorHologram(const SceneObject& obj, const Mat4& vp);
     void drawGizmo(const Vec3& origin, const Mat4& vp);
     void drawGizmoMesh(const std::vector<float>& verts, const Vec3& color, float alpha, const Mat4& vp, GLenum mode = GL_TRIANGLES);
 };

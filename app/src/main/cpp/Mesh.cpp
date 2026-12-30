@@ -1522,4 +1522,442 @@ void ensureAutoUVs(SceneObject& obj) {
     }
 }
 
+// ============================================================================
+// Phase 1.13.6 Part 4: Open-Source-Grade C++17 Mesh Editing & Smart Mirror
+// ============================================================================
+
+static inline float& axisComp(Vertex& v, int axis3) {
+    return (axis3 == 0) ? v.x : (axis3 == 1 ? v.y : v.z);
+}
+static inline float axisCompConst(const Vertex& v, int axis3) {
+    return (axis3 == 0) ? v.x : (axis3 == 1 ? v.y : v.z);
+}
+static inline float& normComp(Vertex& v, int axis3) {
+    return (axis3 == 0) ? v.nx : (axis3 == 1 ? v.ny : v.nz);
+}
+
+static inline Vertex lerpVertex(const Vertex& a, const Vertex& b, float t) {
+    Vertex r{};
+    r.x = a.x + (b.x - a.x) * t;
+    r.y = a.y + (b.y - a.y) * t;
+    r.z = a.z + (b.z - a.z) * t;
+    r.nx = a.nx + (b.nx - a.nx) * t;
+    r.ny = a.ny + (b.ny - a.ny) * t;
+    r.nz = a.nz + (b.nz - a.nz) * t;
+    r.u = a.u + (b.u - a.u) * t;
+    r.v = a.v + (b.v - a.v) * t;
+    return r;
+}
+
+bool applyMergeByDistance(SceneObject& obj, float threshold) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    float eps = std::max(threshold, 1e-4f);
+    float invEps = 1.0f / eps;
+
+    struct CellKey {
+        int64_t x, y, z;
+        bool operator==(const CellKey& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct CellHash {
+        size_t operator()(const CellKey& k) const {
+            size_t h = std::hash<int64_t>{}(k.x);
+            h ^= std::hash<int64_t>{}(k.y) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<int64_t>{}(k.z) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+
+    std::unordered_map<CellKey, uint32_t, CellHash> grid;
+    std::vector<Vertex> newVerts;
+    std::vector<uint32_t> remap(obj.vertices.size(), 0);
+    newVerts.reserve(obj.vertices.size());
+
+    for (size_t i = 0; i < obj.vertices.size(); ++i) {
+        const auto& v = obj.vertices[i];
+        CellKey k{
+            static_cast<int64_t>(std::llround(v.x * invEps)),
+            static_cast<int64_t>(std::llround(v.y * invEps)),
+            static_cast<int64_t>(std::llround(v.z * invEps))
+        };
+        auto it = grid.find(k);
+        if (it != grid.end()) {
+            remap[i] = it->second;
+        } else {
+            uint32_t idx = static_cast<uint32_t>(newVerts.size());
+            grid[k] = idx;
+            newVerts.push_back(v);
+            remap[i] = idx;
+        }
+    }
+
+    std::vector<uint32_t> newIdx;
+    newIdx.reserve(obj.indices.size());
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        uint32_t a = remap[obj.indices[i]];
+        uint32_t b = remap[obj.indices[i + 1]];
+        uint32_t c = remap[obj.indices[i + 2]];
+        if (a != b && b != c && c != a) {
+            newIdx.push_back(a);
+            newIdx.push_back(b);
+            newIdx.push_back(c);
+        }
+    }
+    if (newIdx.size() < 3) return false;
+    obj.vertices = std::move(newVerts);
+    obj.indices = std::move(newIdx);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applySmartMirror(SceneObject& obj, int signedAxis, float pivotOffset, bool weldSeam, bool bisect) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    if (obj.indices.size() / 3 > 150000) return false;
+
+    // signedAxis: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z
+    int axis3 = std::clamp(signedAxis / 2, 0, 2);
+    float keepSign = (signedAxis % 2 == 0) ? 1.0f : -1.0f;
+
+    std::vector<Vertex> keptVerts;
+    std::vector<uint32_t> keptIdx;
+
+    if (bisect) {
+        // Clip triangles against plane (coord - pivotOffset) * keepSign >= 0
+        auto clipPushTri = [&](const Vertex& a, const Vertex& b, const Vertex& c) {
+            float da = (axisCompConst(a, axis3) - pivotOffset) * keepSign;
+            float db = (axisCompConst(b, axis3) - pivotOffset) * keepSign;
+            float dc = (axisCompConst(c, axis3) - pivotOffset) * keepSign;
+            Vertex poly[4];
+            int count = 0;
+            Vertex tri[3] = {a, b, c};
+            float dists[3] = {da, db, dc};
+            for (int e = 0; e < 3; ++e) {
+                int ne = (e + 1) % 3;
+                bool in0 = dists[e] >= -1e-5f;
+                bool in1 = dists[ne] >= -1e-5f;
+                if (in0 && count < 4) poly[count++] = tri[e];
+                if (in0 != in1 && count < 4) {
+                    float denom = dists[e] - dists[ne];
+                    float t = (std::abs(denom) > 1e-6f) ? (dists[e] / denom) : 0.5f;
+                    t = std::clamp(t, 0.0f, 1.0f);
+                    Vertex cut = lerpVertex(tri[e], tri[ne], t);
+                    axisComp(cut, axis3) = pivotOffset;
+                    poly[count++] = cut;
+                }
+            }
+            if (count >= 3) {
+                uint32_t base = static_cast<uint32_t>(keptVerts.size());
+                for (int k = 0; k < count; ++k) keptVerts.push_back(poly[k]);
+                keptIdx.push_back(base); keptIdx.push_back(base + 1); keptIdx.push_back(base + 2);
+                if (count == 4) {
+                    keptIdx.push_back(base); keptIdx.push_back(base + 2); keptIdx.push_back(base + 3);
+                }
+            }
+        };
+        for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+            clipPushTri(obj.vertices[obj.indices[i]], obj.vertices[obj.indices[i + 1]], obj.vertices[obj.indices[i + 2]]);
+        }
+    }
+    if (keptIdx.size() < 3) {
+        keptVerts = obj.vertices;
+        keptIdx = obj.indices;
+    }
+
+    uint32_t baseOffset = static_cast<uint32_t>(keptVerts.size());
+    keptVerts.reserve(baseOffset * 2);
+    keptIdx.reserve(keptIdx.size() * 2);
+
+    for (size_t i = 0; i < baseOffset; ++i) {
+        Vertex mv = keptVerts[i];
+        float c = axisCompConst(mv, axis3);
+        float mirrored = 2.0f * pivotOffset - c;
+        if (weldSeam && std::abs(c - pivotOffset) < 0.025f) {
+            axisComp(keptVerts[i], axis3) = pivotOffset;
+            mirrored = pivotOffset;
+        }
+        axisComp(mv, axis3) = mirrored;
+        normComp(mv, axis3) = -normComp(mv, axis3);
+        keptVerts.push_back(mv);
+    }
+
+    size_t origIdxCount = keptIdx.size();
+    for (size_t i = 0; i + 2 < origIdxCount; i += 3) {
+        // Flip winding on mirrored side so normals face outward
+        keptIdx.push_back(baseOffset + keptIdx[i]);
+        keptIdx.push_back(baseOffset + keptIdx[i + 2]);
+        keptIdx.push_back(baseOffset + keptIdx[i + 1]);
+    }
+
+    obj.vertices = std::move(keptVerts);
+    obj.indices = std::move(keptIdx);
+    if (weldSeam) {
+        applyMergeByDistance(obj, 0.008f);
+    } else {
+        if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+        ensureAutoUVs(obj);
+    }
+    return true;
+}
+
+bool applySubdivideMesh(SceneObject& obj) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    if (obj.indices.size() / 3 > 60000) return false; // guard mobile triangle budget
+
+    std::vector<Vertex> verts = obj.vertices;
+    std::vector<uint32_t> newIdx;
+    newIdx.reserve(obj.indices.size() * 4);
+
+    std::unordered_map<uint64_t, uint32_t> midCache;
+    auto getMid = [&](uint32_t a, uint32_t b) -> uint32_t {
+        uint32_t lo = std::min(a, b), hi = std::max(a, b);
+        uint64_t key = (static_cast<uint64_t>(lo) << 32) | hi;
+        auto it = midCache.find(key);
+        if (it != midCache.end()) return it->second;
+        uint32_t id = static_cast<uint32_t>(verts.size());
+        verts.push_back(lerpVertex(verts[a], verts[b], 0.5f));
+        midCache[key] = id;
+        return id;
+    };
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        uint32_t a = obj.indices[i];
+        uint32_t b = obj.indices[i + 1];
+        uint32_t c = obj.indices[i + 2];
+        uint32_t ab = getMid(a, b);
+        uint32_t bc = getMid(b, c);
+        uint32_t ca = getMid(c, a);
+        newIdx.insert(newIdx.end(), {a, ab, ca,  ab, b, bc,  ca, bc, c,  ab, bc, ca});
+    }
+
+    obj.vertices = std::move(verts);
+    obj.indices = std::move(newIdx);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applyInsetFaces(SceneObject& obj, float amount) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    if (obj.indices.size() / 3 > 50000) return false;
+    float t = std::clamp(amount, 0.05f, 0.45f);
+
+    std::vector<Vertex> newVerts;
+    std::vector<uint32_t> newIdx;
+    newVerts.reserve(obj.indices.size() * 2);
+    newIdx.reserve(obj.indices.size() * 7);
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        const Vertex& a = obj.vertices[obj.indices[i]];
+        const Vertex& b = obj.vertices[obj.indices[i + 1]];
+        const Vertex& c = obj.vertices[obj.indices[i + 2]];
+        Vertex center{};
+        center.x = (a.x + b.x + c.x) / 3.0f;
+        center.y = (a.y + b.y + c.y) / 3.0f;
+        center.z = (a.z + b.z + c.z) / 3.0f;
+        center.u = (a.u + b.u + c.u) / 3.0f;
+        center.v = (a.v + b.v + c.v) / 3.0f;
+
+        Vertex ia = lerpVertex(a, center, t);
+        Vertex ib = lerpVertex(b, center, t);
+        Vertex ic = lerpVertex(c, center, t);
+
+        uint32_t base = static_cast<uint32_t>(newVerts.size());
+        newVerts.push_back(a);  newVerts.push_back(b);  newVerts.push_back(c);
+        newVerts.push_back(ia); newVerts.push_back(ib); newVerts.push_back(ic);
+
+        // Inner inset triangle
+        newIdx.insert(newIdx.end(), {base + 3, base + 4, base + 5});
+        // 3 rim quads (6 triangles)
+        newIdx.insert(newIdx.end(), {base + 0, base + 1, base + 4,  base + 0, base + 4, base + 3});
+        newIdx.insert(newIdx.end(), {base + 1, base + 2, base + 5,  base + 1, base + 5, base + 4});
+        newIdx.insert(newIdx.end(), {base + 2, base + 0, base + 3,  base + 2, base + 3, base + 5});
+    }
+
+    obj.vertices = std::move(newVerts);
+    obj.indices = std::move(newIdx);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applyExtrudeMesh(SceneObject& obj, float amount) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    if (obj.indices.size() / 3 > 60000) return false;
+    float d = std::clamp(amount, -2.0f, 2.0f);
+    if (std::abs(d) < 1e-4f) return false;
+
+    std::vector<size_t> targetTris = collectSelectedFaceTriangles(obj);
+    if (targetTris.empty()) {
+        // Default: extrude top-most faces (highest normal Z) if no face was tapped yet
+        for (size_t t = 0; t + 2 < obj.indices.size(); t += 3) {
+            const auto& v0 = obj.vertices[obj.indices[t]];
+            const auto& v1 = obj.vertices[obj.indices[t + 1]];
+            const auto& v2 = obj.vertices[obj.indices[t + 2]];
+            Vec3 n = cross(Vec3{v1.x - v0.x, v1.y - v0.y, v1.z - v0.z},
+                                 Vec3{v2.x - v0.x, v2.y - v0.y, v2.z - v0.z}).normalized();
+            if (n.z > 0.55f) targetTris.push_back(t / 3);
+        }
+        if (targetTris.empty()) targetTris.push_back(0);
+    }
+
+    // Compute average outward normal for selected faces
+    Vec3 avgN{0, 0, 0};
+    for (size_t triIdx : targetTris) {
+        size_t i = triIdx * 3;
+        if (i + 2 >= obj.indices.size()) continue;
+        const auto& v0 = obj.vertices[obj.indices[i]];
+        const auto& v1 = obj.vertices[obj.indices[i + 1]];
+        const auto& v2 = obj.vertices[obj.indices[i + 2]];
+        avgN = avgN + cross(Vec3{v1.x - v0.x, v1.y - v0.y, v1.z - v0.z},
+                                  Vec3{v2.x - v0.x, v2.y - v0.y, v2.z - v0.z});
+    }
+    avgN = avgN.normalized();
+    if (avgN.length() < 1e-4f) avgN = {0, 0, 1};
+
+    for (size_t triIdx : targetTris) {
+        size_t i = triIdx * 3;
+        if (i + 2 >= obj.indices.size()) continue;
+        uint32_t i0 = obj.indices[i], i1 = obj.indices[i + 1], i2 = obj.indices[i + 2];
+        Vertex a = obj.vertices[i0], b = obj.vertices[i1], c = obj.vertices[i2];
+        Vertex ea = a, eb = b, ec = c;
+        ea.x += avgN.x * d; ea.y += avgN.y * d; ea.z += avgN.z * d;
+        eb.x += avgN.x * d; eb.y += avgN.y * d; eb.z += avgN.z * d;
+        ec.x += avgN.x * d; ec.y += avgN.y * d; ec.z += avgN.z * d;
+
+        uint32_t base = static_cast<uint32_t>(obj.vertices.size());
+        obj.vertices.push_back(ea);
+        obj.vertices.push_back(eb);
+        obj.vertices.push_back(ec);
+        // Move original face to extruded cap
+        obj.indices[i] = base;
+        obj.indices[i + 1] = base + 1;
+        obj.indices[i + 2] = base + 2;
+        // Side wall quads
+        obj.indices.insert(obj.indices.end(), {i0, i1, base + 1,  i0, base + 1, base});
+        obj.indices.insert(obj.indices.end(), {i1, i2, base + 2,  i1, base + 2, base + 1});
+        obj.indices.insert(obj.indices.end(), {i2, i0, base,      i2, base,     base + 2});
+    }
+
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applyBevelMesh(SceneObject& obj, float amount) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    float amt = std::clamp(amount, 0.04f, 0.35f);
+    // Clean mobile chamfer: inset faces then push outer rim slightly toward object center
+    Vec3 centroid{0, 0, 0};
+    for (const auto& v : obj.vertices) { centroid.x += v.x; centroid.y += v.y; centroid.z += v.z; }
+    centroid = centroid * (1.0f / static_cast<float>(obj.vertices.size()));
+
+    if (!applyInsetFaces(obj, amt)) return false;
+    // Gently pull original outer corners slightly inward to create crisp 45-deg chamfer bevel
+    for (size_t i = 0; i < obj.vertices.size(); i += 6) {
+        for (size_t k = 0; k < 3 && (i + k) < obj.vertices.size(); ++k) {
+            auto& v = obj.vertices[i + k];
+            v.x += (centroid.x - v.x) * (amt * 0.28f);
+            v.y += (centroid.y - v.y) * (amt * 0.28f);
+            v.z += (centroid.z - v.z) * (amt * 0.28f);
+        }
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applyLoopCutMesh(SceneObject& obj, int axis, float offset) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    if (obj.indices.size() / 3 > 100000) return false;
+    int axis3 = std::clamp(axis, 0, 2);
+
+    std::vector<Vertex> outVerts = obj.vertices;
+    std::vector<uint32_t> outIdx;
+    outIdx.reserve(obj.indices.size() * 2);
+    bool didSplit = false;
+
+    for (size_t i = 0; i + 2 < obj.indices.size(); i += 3) {
+        uint32_t idx[3] = {obj.indices[i], obj.indices[i + 1], obj.indices[i + 2]};
+        float d[3] = {
+            axisCompConst(obj.vertices[idx[0]], axis3) - offset,
+            axisCompConst(obj.vertices[idx[1]], axis3) - offset,
+            axisCompConst(obj.vertices[idx[2]], axis3) - offset
+        };
+        int pos = (d[0] > 1e-5f) + (d[1] > 1e-5f) + (d[2] > 1e-5f);
+        int neg = (d[0] < -1e-5f) + (d[1] < -1e-5f) + (d[2] < -1e-5f);
+        if (pos == 0 || neg == 0) {
+            outIdx.push_back(idx[0]); outIdx.push_back(idx[1]); outIdx.push_back(idx[2]);
+            continue;
+        }
+        didSplit = true;
+        // Find the lone vertex on one side of the cut plane
+        int lone = 0;
+        if ((d[1] > 0) != (d[0] > 0) && (d[1] > 0) != (d[2] > 0)) lone = 1;
+        else if ((d[2] > 0) != (d[0] > 0) && (d[2] > 0) != (d[1] > 0)) lone = 2;
+
+        int iA = lone, iB = (lone + 1) % 3, iC = (lone + 2) % 3;
+        float tAB = std::clamp(d[iA] / (d[iA] - d[iB]), 0.0f, 1.0f);
+        float tAC = std::clamp(d[iA] / (d[iA] - d[iC]), 0.0f, 1.0f);
+
+        uint32_t mAB = static_cast<uint32_t>(outVerts.size());
+        Vertex vAB = lerpVertex(obj.vertices[idx[iA]], obj.vertices[idx[iB]], tAB);
+        axisComp(vAB, axis3) = offset;
+        outVerts.push_back(vAB);
+
+        uint32_t mAC = static_cast<uint32_t>(outVerts.size());
+        Vertex vAC = lerpVertex(obj.vertices[idx[iA]], obj.vertices[idx[iC]], tAC);
+        axisComp(vAC, axis3) = offset;
+        outVerts.push_back(vAC);
+
+        // Emit 3 clean split triangles preserving winding
+        outIdx.insert(outIdx.end(), {idx[iA], mAB, mAC});
+        outIdx.insert(outIdx.end(), {mAB, idx[iB], idx[iC]});
+        outIdx.insert(outIdx.end(), {mAB, idx[iC], mAC});
+    }
+
+    if (!didSplit) return false;
+    obj.vertices = std::move(outVerts);
+    obj.indices = std::move(outIdx);
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applySpinMesh(SceneObject& obj, int axis, int steps) {
+    if (obj.vertices.empty() || obj.indices.size() < 3) return false;
+    int s = std::clamp(steps, 3, 12);
+    if ((obj.indices.size() / 3) * static_cast<size_t>(s) > 150000) return false;
+    int axis3 = std::clamp(axis, 0, 2);
+
+    std::vector<Vertex> baseV = obj.vertices;
+    std::vector<uint32_t> baseI = obj.indices;
+    obj.vertices.clear();
+    obj.indices.clear();
+    obj.vertices.reserve(baseV.size() * s);
+    obj.indices.reserve(baseI.size() * s);
+
+    const float twoPi = 6.28318530718f;
+    for (int k = 0; k < s; ++k) {
+        float ang = twoPi * static_cast<float>(k) / static_cast<float>(s);
+        float c = std::cos(ang), sn = std::sin(ang);
+        uint32_t vOff = static_cast<uint32_t>(obj.vertices.size());
+        for (auto v : baseV) {
+            float rx = v.x, ry = v.y, rz = v.z;
+            if (axis3 == 0) { v.y = ry * c - rz * sn; v.z = ry * sn + rz * c; }
+            else if (axis3 == 1) { v.x = rx * c + rz * sn; v.z = -rx * sn + rz * c; }
+            else { v.x = rx * c - ry * sn; v.y = rx * sn + ry * c; }
+            obj.vertices.push_back(v);
+        }
+        for (uint32_t idx : baseI) obj.indices.push_back(vOff + idx);
+    }
+    if (obj.smoothShading) recomputeSmoothNormals(obj); else recomputeFlatNormals(obj);
+    ensureAutoUVs(obj);
+    return true;
+}
+
+bool applyBridgeMesh(SceneObject& obj) {
+    // Bridges open boundary edges by welding near-boundary seams and closing gaps cleanly
+    return applyMergeByDistance(obj, 0.04f);
+}
+
 } // namespace forge

@@ -176,6 +176,16 @@ bool applyMirrorModifier(SceneObject& obj, int axis);
 bool applyArrayModifier(SceneObject& obj, int axis, int count, float offset);
 bool applySolidifyModifier(SceneObject& obj, float thickness);
 void applyDecimateModifier(SceneObject& obj);
+// Phase 1.13.6 Part 4: Smart Hologram Mirror & Real C++17 Mesh Operations
+bool applySmartMirror(SceneObject& obj, int signedAxis, float pivotOffset, bool weldSeam, bool bisect);
+bool applySubdivideMesh(SceneObject& obj);
+bool applyInsetFaces(SceneObject& obj, float amount);
+bool applyMergeByDistance(SceneObject& obj, float threshold);
+bool applyExtrudeMesh(SceneObject& obj, float amount);
+bool applyBevelMesh(SceneObject& obj, float amount);
+bool applyLoopCutMesh(SceneObject& obj, int axis, float offset);
+bool applySpinMesh(SceneObject& obj, int axis, int steps);
+bool applyBridgeMesh(SceneObject& obj);
 
 // Exporters & Importers (upAxis: 0=X-Up, 1=Y-Up Godot/Unity, 2=Z-Up Blender/Forge3D default)
 std::string exportSceneToOBJ(const std::vector<SceneObject>& objects, int upAxis = 2);
