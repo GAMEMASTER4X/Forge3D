@@ -1710,7 +1710,7 @@ int ForgeEngine::onTouchDown(float normX, float normY) {
     rotAppliedDeg_ = 0.0f;
     liveTransformText_.clear();
     auto* sel = findSelected();
-    if (!sel || !sel->visible || (sel->objectType == 0 && sel->vertices.empty()) || activeTool_ < 1 || activeTool_ > 3) return -1;
+    if (!sel || !sel->visible || sel->locked || (sel->objectType == 0 && sel->vertices.empty()) || activeTool_ < 1 || activeTool_ > 3) return -1;
     if (activeCameraId_ != -1) return -1;
 
     Mat4 vp = getViewProj();
@@ -1844,7 +1844,7 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
     }
 
     auto* sel = findSelected();
-    if (!sel) return;
+    if (!sel || sel->locked) return;
     if (!undoPushedForDrag_) {
         pushUndoSnapshot();
         undoPushedForDrag_ = true;
@@ -2440,6 +2440,7 @@ void ForgeEngine::duplicateSelected() {
 void ForgeEngine::deleteSelected() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (objects_.empty()) return;
+    if (auto* sel = findSelected(); sel && sel->locked) return;
     pushUndoSnapshot();
     if (selectedId_ == activeCameraId_) activeCameraId_ = -1;
     objects_.erase(std::remove_if(objects_.begin(), objects_.end(),
@@ -2456,9 +2457,24 @@ void ForgeEngine::toggleObjectVisibility(int id) {
     }
 }
 
+void ForgeEngine::setObjectLocked(int id, bool locked) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& o : objects_) {
+        if (o.id == id) { o.locked = locked; break; }
+    }
+}
+
+void ForgeEngine::setObjectGroup(int id, const std::string& groupName) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& o : objects_) {
+        if (o.id == id) { o.groupName = groupName; break; }
+    }
+}
+
 void ForgeEngine::resetSelectedOrigin() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto* sel = findSelected()) {
+        if (sel->locked) return;
         pushUndoSnapshot();
         sel->rotation = {0.0f, 0.0f, 0.0f};
         float zPlace = 0.0f;
@@ -2477,6 +2493,7 @@ void ForgeEngine::resetSelectedOrigin() {
 void ForgeEngine::setTransform(float px, float py, float pz, float rx, float ry, float rz, float sx, float sy, float sz) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (auto* sel = findSelected()) {
+        if (sel->locked) return;
         pushUndoSnapshot();
         sel->position = {px, py, pz};
         float nrx = wrapAngle360(rx), nry = wrapAngle360(ry), nrz = wrapAngle360(rz);
@@ -2745,7 +2762,7 @@ int ForgeEngine::convertTraceTo3D(float depth, float roundness, int smoothSteps)
 
 bool ForgeEngine::applyMirrorModifier(int axis) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
         pushUndoSnapshot();
         return forge::applyMirrorModifier(*sel, axis);
     }
@@ -2754,7 +2771,7 @@ bool ForgeEngine::applyMirrorModifier(int axis) {
 
 bool ForgeEngine::applyArrayModifier(int axis, int count, float offset) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
         pushUndoSnapshot();
         return forge::applyArrayModifier(*sel, axis, count, offset);
     }
@@ -2763,7 +2780,7 @@ bool ForgeEngine::applyArrayModifier(int axis, int count, float offset) {
 
 bool ForgeEngine::applySolidifyModifier(float thickness) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
         pushUndoSnapshot();
         return forge::applySolidifyModifier(*sel, thickness);
     }
@@ -2772,7 +2789,7 @@ bool ForgeEngine::applySolidifyModifier(float thickness) {
 
 void ForgeEngine::applyDecimateModifier() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto* sel = findSelected(); sel && sel->objectType == 0) {
+    if (auto* sel = findSelected(); sel && sel->objectType == 0 && !sel->locked) {
         pushUndoSnapshot();
         forge::applyDecimateModifier(*sel);
     }
@@ -2824,6 +2841,8 @@ std::string ForgeEngine::getSceneStateJson() {
            << ",\"type\":" << o.objectType
            << ",\"name\":\"" << escapeJson(o.name) << "\""
            << ",\"visible\":" << (o.visible ? "true" : "false")
+           << ",\"locked\":" << (o.locked ? "true" : "false")
+           << ",\"groupName\":\"" << escapeJson(o.groupName) << "\""
            << ",\"px\":" << o.position.x << ",\"py\":" << o.position.y << ",\"pz\":" << o.position.z
            << ",\"rx\":" << o.rotation.x << ",\"ry\":" << o.rotation.y << ",\"rz\":" << o.rotation.z
            << ",\"sx\":" << o.scale.x << ",\"sy\":" << o.scale.y << ",\"sz\":" << o.scale.z

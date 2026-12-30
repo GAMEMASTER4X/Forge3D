@@ -28,6 +28,8 @@ data class SceneObjectInfo(
     val name: String,
     val type: Int = 0, // 0=Mesh, 1=Camera, 2=Light, 3=ImagePlane, 4=GraphSheet
     val visible: Boolean,
+    val locked: Boolean = false,
+    val groupName: String = "",
     val px: Float, val py: Float, val pz: Float,
     val rx: Float, val ry: Float, val rz: Float,
     val sx: Float, val sy: Float, val sz: Float,
@@ -135,6 +137,8 @@ object NativeEngine {
     external fun deleteSelected()
     external fun selectObjectById(id: Int)
     external fun toggleObjectVisibility(id: Int)
+    external fun setObjectLocked(id: Int, locked: Boolean)
+    external fun setObjectGroup(id: Int, groupName: String)
     external fun resetSelectedOrigin()
 
     external fun setTransform(
@@ -206,6 +210,8 @@ object NativeEngine {
                             name = o.getString("name"),
                             type = o.optInt("type", 0),
                             visible = o.getBoolean("visible"),
+                            locked = o.optBoolean("locked", false),
+                            groupName = o.optString("groupName", ""),
                             px = o.getDouble("px").toFloat(),
                             py = o.getDouble("py").toFloat(),
                             pz = o.getDouble("pz").toFloat(),

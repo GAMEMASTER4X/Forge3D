@@ -1229,6 +1229,8 @@ std::string exportSceneToF3D(const std::vector<SceneObject>& objects) {
            << ",\"type\":" << o.objectType
            << ",\"name\":\"" << o.name << "\""
            << ",\"visible\":" << (o.visible ? "true" : "false")
+           << ",\"locked\":" << (o.locked ? "true" : "false")
+           << ",\"group\":\"" << o.groupName << "\""
            << ",\"pos\":[" << o.position.x << "," << o.position.y << "," << o.position.z << "]"
            << ",\"rot\":[" << o.rotation.x << "," << o.rotation.y << "," << o.rotation.z << "]"
            << ",\"scale\":[" << o.scale.x << "," << o.scale.y << "," << o.scale.z << "]"
@@ -1428,6 +1430,16 @@ bool importSceneFromF3D(const std::string& jsonText, std::vector<SceneObject>& o
 
         size_t pVis = chunk.find("\"visible\":");
         if (pVis != std::string::npos) obj.visible = (chunk.find("false", pVis) != pVis + 10);
+
+        size_t pLck = chunk.find("\"locked\":");
+        if (pLck != std::string::npos) obj.locked = (chunk.find("true", pLck) == pLck + 9);
+
+        size_t pGrp = chunk.find("\"group\":\"");
+        if (pGrp != std::string::npos) {
+            size_t gs = pGrp + 9;
+            size_t ge = chunk.find('"', gs);
+            if (ge != std::string::npos) obj.groupName = chunk.substr(gs, ge - gs);
+        }
 
         std::vector<float> tmp;
         size_t pPos = chunk.find("\"pos\":");

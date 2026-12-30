@@ -92,6 +92,8 @@ struct SceneObject {
     Vec3 scale{1.0f, 1.0f, 1.0f};
     Vec3 color{0.72f, 0.74f, 0.78f};
     bool visible = true;
+    bool locked = false;
+    std::string groupName;
     int selectedFace = -1; // Phase 1.12: -1 = auto Top-Cap fallback, >=0 = tapped triangle/coplanar face
 
     // PBR Material, Multi-Light & Camera Properties

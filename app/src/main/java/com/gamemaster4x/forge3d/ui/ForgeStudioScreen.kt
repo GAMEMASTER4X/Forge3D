@@ -2,6 +2,7 @@ package com.gamemaster4x.forge3d.ui
 
 import com.gamemaster4x.forge3d.audio.ForgeSoundEngine
 import com.gamemaster4x.forge3d.audio.UiSfx
+import com.gamemaster4x.forge3d.ui.modules.OutlinerPanel
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
@@ -2541,253 +2542,17 @@ fun ForgeStudioScreen(
                         }
                     }
 
-                    // Scene Outliner / Layers
+                    // Scene Outliner / Layers (Modular OutlinerModule)
                     RightWindow.LAYERS -> {
-                        val validCheckedIds = joinIds.filter { id -> snapshot.objects.any { it.id == id } }
-                        PanelHeader("Scene Outliner (${snapshot.objects.size})") { rightWindow = RightWindow.NONE }
-
-                        // Multi-Select Header Strip: [X Selected] ... [All] [Clear]
-                        if (snapshot.objects.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (validCheckedIds.isNotEmpty()) ForgeColors.BlenderOrange else Color(0xFF23252C))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        if (validCheckedIds.isNotEmpty()) "${validCheckedIds.size} Selected" else "Multi-Select",
-                                        color = if (validCheckedIds.isNotEmpty()) Color.White else ForgeColors.TextSecondary,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0xFF23252C))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                joinIds = snapshot.objects.map { it.id }.toSet()
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                                    ) {
-                                        Text("All", color = ForgeColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0xFF23252C))
-                                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                joinIds = emptySet()
-                                                NativeEngine.selectObjectById(-1)
-                                                viewportRef?.requestRender()
-                                                refresh()
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                                    ) {
-                                        Text("Clear", color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
-
-                        LazyColumn(
-                            modifier = Modifier.weight(1f, fill = false),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(snapshot.objects, key = { it.id }) { obj ->
-                                val isSel = obj.id == snapshot.selectedId
-                                val isChecked = joinIds.contains(obj.id)
-                                val isHighlighted = isSel || isChecked
-                                val typeIcon = when (obj.type) {
-                                    1 -> ForgeIconType.SCENE_CAMERA
-                                    2 -> ForgeIconType.SCENE_LIGHT
-                                    3 -> ForgeIconType.IMAGE_REF
-                                    4 -> ForgeIconType.GRAPH_SHEET
-                                    else -> ForgeIconType.OBJECT_PROPS
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isHighlighted) ForgeColors.OrangeSoft else Color(0xFF21232A))
-                                        .border(1.dp, if (isHighlighted) ForgeColors.BlenderOrange else Color.Transparent, RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            // Re-tap active selected row to unselect; otherwise select it!
-                                            NativeEngine.selectObjectById(if (isSel) -1 else obj.id)
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                        }
-                                        .padding(horizontal = 7.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isChecked) ForgeColors.BlenderOrange else Color(0xFF2B2E38))
-                                            .border(1.dp, if (isChecked) ForgeColors.BlenderOrange else ForgeColors.PanelBorder, RoundedCornerShape(4.dp))
-                                            .clickable {
-                                                joinIds = if (isChecked) joinIds - obj.id else joinIds + obj.id
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isChecked) ForgeIcon(ForgeIconType.CHECK, Color.White, 10.dp)
-                                    }
-                                    ForgeIcon(typeIcon, if (isHighlighted) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 13.dp)
-                                    if (renamingObjectId == obj.id) {
-                                        BasicTextField(
-                                            value = renamingObjectText,
-                                            onValueChange = { if (it.length <= 28) renamingObjectText = it },
-                                            singleLine = true,
-                                            textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 11.sp),
-                                            cursorBrush = SolidColor(ForgeColors.BlenderOrange),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        ForgeIcon(ForgeIconType.CHECK, ForgeColors.AxisGreen, 14.dp, Modifier.clickable {
-                                            if (renamingObjectText.isNotBlank()) {
-                                                NativeEngine.renameObject(obj.id, renamingObjectText.trim())
-                                                refresh()
-                                            }
-                                            renamingObjectId = -1
-                                        })
-                                    } else {
-                                        Text(
-                                            obj.name,
-                                            color = if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.45f),
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        ForgeIcon(ForgeIconType.PENCIL, ForgeColors.TextSecondary, 12.dp, Modifier.clickable {
-                                            renamingObjectId = obj.id
-                                            renamingObjectText = obj.name
-                                        })
-                                        ForgeIcon(
-                                            ForgeIconType.EYE,
-                                            if (obj.visible) ForgeColors.TextPrimary else ForgeColors.TextSecondary.copy(alpha = 0.3f),
-                                            13.dp,
-                                            Modifier.clickable {
-                                                NativeEngine.toggleObjectVisibility(obj.id)
-                                                viewportRef?.requestRender()
-                                                refresh()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 1-Tap Join Selected Meshes Bar (when 2+ meshes are multi-selected)
-                        val validJoinMeshIds = validCheckedIds.filter { id -> snapshot.objects.any { it.id == id && it.type == 0 } }
-                        if (validJoinMeshIds.size >= 2) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .forgePressable(active = true, corner = 8.dp) {
-                                        val ok = NativeEngine.joinObjects(validJoinMeshIds.toIntArray())
-                                        joinIds = emptySet()
-                                        viewportRef?.requestRender()
-                                        refresh()
-                                        showToast(if (ok) "Objects joined into 1 mesh!" else "Join exceeded 12k tris limit", !ok)
-                                    }
-                                    .padding(vertical = 5.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ForgeIcon(ForgeIconType.JOIN_COMBINE, ForgeColors.BlenderOrange, 13.dp)
-                                Spacer(Modifier.width(5.dp))
-                                Text("Join (${validJoinMeshIds.size} Meshes)", color = ForgeColors.BlenderOrange, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        // Multi-Select & Single Outliner Action Bar: Duplicate | Hide | Delete
-                        val actionTargetIds = if (validCheckedIds.isNotEmpty()) validCheckedIds else listOfNotNull(sel?.id)
-                        if (actionTargetIds.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF23252C))
-                                        .clickable {
-                                            actionTargetIds.forEach { tid ->
-                                                NativeEngine.selectObjectById(tid)
-                                                NativeEngine.duplicateSelected()
-                                            }
-                                            joinIds = emptySet()
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                            showToast(if (actionTargetIds.size > 1) "${actionTargetIds.size} objects duplicated" else "Object duplicated")
-                                        }
-                                        .padding(vertical = 5.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ForgeIcon(ForgeIconType.DUPLICATE, ForgeColors.TextPrimary, 11.dp)
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Duplicate", color = ForgeColors.TextPrimary, fontSize = 9.sp, maxLines = 1)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .weight(0.85f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF23252C))
-                                        .clickable {
-                                            actionTargetIds.forEach { tid ->
-                                                NativeEngine.toggleObjectVisibility(tid)
-                                            }
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                        }
-                                        .padding(vertical = 5.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ForgeIcon(ForgeIconType.EYE, ForgeColors.TextPrimary, 11.dp)
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Hide", color = ForgeColors.TextPrimary, fontSize = 9.sp, maxLines = 1)
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .weight(0.95f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(Color(0xFF332024))
-                                        .clickable {
-                                            actionTargetIds.forEach { tid ->
-                                                NativeEngine.selectObjectById(tid)
-                                                ForgeSoundEngine.play(UiSfx.DELETE)
-                                                NativeEngine.deleteSelected()
-                                            }
-                                            joinIds = emptySet()
-                                            viewportRef?.requestRender()
-                                            refresh()
-                                            showToast(if (actionTargetIds.size > 1) "${actionTargetIds.size} objects deleted" else "Object deleted")
-                                        }
-                                        .padding(vertical = 5.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ForgeIcon(ForgeIconType.TRASH, ForgeColors.AxisRed, 11.dp)
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Delete", color = ForgeColors.AxisRed, fontSize = 9.sp, maxLines = 1)
-                                }
-                            }
-                        }
+                        OutlinerPanel(
+                            snapshot = snapshot,
+                            joinIds = joinIds,
+                            onUpdateJoinIds = { joinIds = it },
+                            onRefresh = { refresh() },
+                            onRequestRender = { viewportRef?.requestRender() },
+                            onShowToast = { msg, err -> showToast(msg, err) },
+                            onClose = { rightWindow = RightWindow.NONE }
+                        )
                     }
 
                     RightWindow.NONE -> {}
@@ -3863,12 +3628,6 @@ fun OrangePulseSplashOverlay(onFinished: () -> Unit) {
                 color = ForgeColors.TextPrimary,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
-            )
-            Text(
-                "Mobile 3D Studio · Phase 1.13.4",
-                color = ForgeColors.BlenderOrange,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
             )
         }
     }

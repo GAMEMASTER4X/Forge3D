@@ -41,7 +41,9 @@ enum class ForgeIconType {
     // Phase 1.12 Verified Lucide & Custom CAD Icons
     JOIN_COMBINE, SLICE_SCISSORS, TRACE_PEN, GRAPH_SHEET, SHAPE_MOLD,
     // Phase 1.13.5 Part 8 Audio SFX Toggle Icons (Official Lucide)
-    VOLUME_ON, VOLUME_OFF
+    VOLUME_ON, VOLUME_OFF,
+    // Phase 1.13.6 Part 1 Outliner Module Icons (Official Lucide)
+    LOCK, UNLOCK, EYE_OFF, FOLDER, FOLDER_PLUS, CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, LIST_CHECKS
 }
 
 private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
@@ -96,6 +98,15 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.TRACE_PEN -> Lucide.PenTool
     ForgeIconType.VOLUME_ON -> Lucide.Volume2
     ForgeIconType.VOLUME_OFF -> Lucide.VolumeX
+    ForgeIconType.LOCK -> Lucide.Lock
+    ForgeIconType.UNLOCK -> Lucide.LockOpen
+    ForgeIconType.EYE_OFF -> Lucide.EyeOff
+    ForgeIconType.FOLDER -> Lucide.Folder
+    ForgeIconType.FOLDER_PLUS -> Lucide.FolderPlus
+    ForgeIconType.CHEVRON_DOWN -> Lucide.ChevronDown
+    ForgeIconType.CHEVRON_RIGHT -> Lucide.ChevronRight
+    ForgeIconType.SEARCH -> Lucide.Search
+    ForgeIconType.LIST_CHECKS -> Lucide.ListChecks
     else -> null
 }
 

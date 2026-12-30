@@ -62,6 +62,8 @@ public:
     void deleteSelected();
     void selectObjectById(int id);
     void toggleObjectVisibility(int id);
+    void setObjectLocked(int id, bool locked);
+    void setObjectGroup(int id, const std::string& groupName);
     void resetSelectedOrigin();
 
     // Transform, PBR Material, Multi-Light & Camera Properties

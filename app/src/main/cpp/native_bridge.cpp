@@ -64,6 +64,13 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_duplicateSelec
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_deleteSelected(JNIEnv*, jobject) { engine().deleteSelected(); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_selectObjectById(JNIEnv*, jobject, jint id) { engine().selectObjectById(id); }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_toggleObjectVisibility(JNIEnv*, jobject, jint id) { engine().toggleObjectVisibility(id); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setObjectLocked(JNIEnv*, jobject, jint id, jboolean locked) { engine().setObjectLocked(id, locked == JNI_TRUE); }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setObjectGroup(JNIEnv* env, jobject, jint id, jstring groupName) {
+    const char* c = groupName ? env->GetStringUTFChars(groupName, nullptr) : "";
+    std::string s(c ? c : "");
+    if (groupName && c) env->ReleaseStringUTFChars(groupName, c);
+    engine().setObjectGroup(id, s);
+}
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_resetSelectedOrigin(JNIEnv*, jobject) { engine().resetSelectedOrigin(); }
 
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setTransform(
