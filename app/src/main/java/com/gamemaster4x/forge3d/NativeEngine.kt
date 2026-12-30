@@ -14,6 +14,9 @@ data class MaterialSlotInfo(
     val alphaMode: Int = 0, // 0=Opaque, 1=Mask, 2=Blend
     val doubleSided: Boolean = false,
     val normalStrength: Float = 1.0f,
+    val clearcoat: Float = 0.0f,
+    val sheen: Float = 0.0f,
+    val ior: Float = 1.5f,
     val uvScaleX: Float = 1.0f,
     val uvScaleY: Float = 1.0f,
     val uvOffsetX: Float = 0.0f,
@@ -158,6 +161,7 @@ object NativeEngine {
         alphaMode: Int, doubleSided: Boolean, normalStrength: Float,
         uvScaleX: Float, uvScaleY: Float, uvOffX: Float, uvOffY: Float
     )
+    external fun setMaterialSlotAdvanced(slotIndex: Int, clearcoat: Float, sheen: Float, ior: Float)
     external fun setMaterialSlotTexture(slotIndex: Int, mapType: Int, width: Int, height: Int, rgba: ByteArray)
     external fun clearMaterialSlotTexture(slotIndex: Int, mapType: Int)
     external fun setSmoothShading(smooth: Boolean)
@@ -257,6 +261,9 @@ object NativeEngine {
                                                 alphaMode = mo.optInt("alphaMode", 0),
                                                 doubleSided = mo.optBoolean("ds", false),
                                                 normalStrength = mo.optDouble("nStr", 1.0).toFloat(),
+                                                clearcoat = mo.optDouble("cc", 0.0).toFloat(),
+                                                sheen = mo.optDouble("sh", 0.0).toFloat(),
+                                                ior = mo.optDouble("ior", 1.5).toFloat(),
                                                 uvScaleX = mo.optDouble("uvSX", 1.0).toFloat(),
                                                 uvScaleY = mo.optDouble("uvSY", 1.0).toFloat(),
                                                 uvOffsetX = mo.optDouble("uvOX", 0.0).toFloat(),

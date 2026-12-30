@@ -78,6 +78,7 @@ public:
                                float metallic, float roughness, float emission, float opacity,
                                int alphaMode, bool doubleSided, float normalStrength,
                                float uvScaleX, float uvScaleY, float uvOffX, float uvOffY);
+    void setMaterialSlotAdvanced(int slotIndex, float clearcoat, float sheen, float ior);
     void setMaterialSlotTexture(int slotIndex, int mapType, int width, int height, const uint8_t* rgba);
     void clearMaterialSlotTexture(int slotIndex, int mapType);
     void setSmoothShading(bool smooth);

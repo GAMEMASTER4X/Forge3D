@@ -29,6 +29,9 @@ struct MaterialSlot {
     int alphaMode = 0;          // 0=Opaque, 1=Mask, 2=Blend
     bool doubleSided = false;
     float normalStrength = 1.0f;
+    float clearcoat = 0.0f;     // Phase 1.13.6 Part 3: Car-paint / varnish secondary glossy coat
+    float sheen = 0.0f;         // Phase 1.13.6 Part 3: Velvet / fabric grazing rim sheen
+    float ior = 1.5f;           // Phase 1.13.6 Part 3: Index of Refraction (1.0..2.5)
     float uvScaleX = 1.0f;
     float uvScaleY = 1.0f;
     float uvOffsetX = 0.0f;

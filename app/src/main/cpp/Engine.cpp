@@ -68,6 +68,9 @@ uniform float uAlpha;
 uniform int uProcTex;
 uniform int uAlphaMode;       // 0=Opaque, 1=Mask, 2=Blend
 uniform float uNormalStrength;
+uniform float uClearcoat;
+uniform float uSheen;
+uniform float uIor;
 uniform vec4 uUvTransform;    // xy=scale, zw=offset
 uniform int uMapFlags;        // bit 0=Albedo, 1=Normal, 2=Rough, 3=Metal, 4=AO, 5=Emission
 uniform sampler2D uAlbedoMap;
@@ -192,8 +195,13 @@ void main() {
         specBoost = max(specBoost, 0.55);
     }
 
+    float iorClamped = clamp(uIor, 1.0, 2.5);
+    float f0Dielectric = pow((iorClamped - 1.0) / (iorClamped + 1.0), 2.0);
+    float iorBoost = clamp(0.65 + f0Dielectric * 7.5, 0.55, 2.1);
+    float ccAmount = clamp(uClearcoat, 0.0, 1.0);
+    float sheenAmount = clamp(uSheen, 0.0, 1.0);
     vec3 diffuseTint = baseCol * (1.0 - metal * 0.72);
-    vec3 specTint = mix(vec3(1.0), baseCol, metal);
+    vec3 specTint = mix(vec3(iorBoost), baseCol, metal);
 
     float ambient = 0.24 * ao;
     vec3 envTint = vec3(1.0);
@@ -227,10 +235,12 @@ void main() {
             }
             float ndl = max(dot(N, L), 0.0);
             vec3 H = normalize(L + V);
-            float sp = pow(max(dot(N, H), 0.0), specPower) * specBoost;
+            float ndh = max(dot(N, H), 0.0);
+            float sp = pow(ndh, specPower) * specBoost;
+            float ccSpec = pow(ndh, 140.0) * ccAmount * 0.92;
             vec3 lCol = uSceneLightCol[i] * uSceneLightInt[i] * atten;
             accumDiff += lCol * ndl * 0.78;
-            accumSpec += lCol * sp;
+            accumSpec += lCol * (sp + ccSpec);
         }
         float fill = max(dot(N, normalize(vec3(-0.4, 0.6, 0.5))), 0.0) * 0.18 * ao;
         accumDiff += vec3(fill);
@@ -241,15 +251,20 @@ void main() {
         float d1 = max(dot(N, L1), 0.0) * keyStrength;
         float d2 = max(dot(N, L2), 0.0) * 0.28;
         vec3 H = normalize(L1 + V);
-        float sp = pow(max(dot(N, H), 0.0), specPower) * specBoost;
+        float ndh = max(dot(N, H), 0.0);
+        float sp = pow(ndh, specPower) * specBoost;
+        float ccSpec = pow(ndh, 140.0) * ccAmount * 0.92;
         accumDiff = envTint * (d1 + d2);
-        accumSpec = envTint * sp;
+        accumSpec = envTint * (sp + ccSpec);
     }
 
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * rimStrength;
+    float oneMinusNdv = 1.0 - max(dot(N, V), 0.0);
+    float rim = pow(oneMinusNdv, 3.0) * rimStrength;
+    vec3 sheenTerm = mix(vec3(1.0), baseCol, 0.45) * pow(oneMinusNdv, 2.2) * sheenAmount * 0.55;
     vec3 col = diffuseTint * (envTint * ambient + accumDiff)
              + specTint * accumSpec
              + vec3(rim)
+             + sheenTerm
              + emitCol;
     FragColor = vec4(clamp(col, 0.0, 1.0), outAlpha);
 }
@@ -1313,6 +1328,9 @@ void ForgeEngine::drawObject(const SceneObject& obj, const Mat4& vp, const Vec3&
             glUniform1f(glGetUniformLocation(meshProgram_, "uAlpha"), slot.opacity);
             glUniform1i(glGetUniformLocation(meshProgram_, "uAlphaMode"), isBlend ? 2 : slot.alphaMode);
             glUniform1f(glGetUniformLocation(meshProgram_, "uNormalStrength"), slot.normalStrength);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uClearcoat"), slot.clearcoat);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uSheen"), slot.sheen);
+            glUniform1f(glGetUniformLocation(meshProgram_, "uIor"), slot.ior);
             glUniform4f(glGetUniformLocation(meshProgram_, "uUvTransform"), slot.uvScaleX, slot.uvScaleY, slot.uvOffsetX, slot.uvOffsetY);
 
             int mapFlags = 0;
@@ -2604,6 +2622,18 @@ void ForgeEngine::setMaterialSlotParams(int slotIndex, float r, float g, float b
     }
 }
 
+void ForgeEngine::setMaterialSlotAdvanced(int slotIndex, float clearcoat, float sheen, float ior) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (auto* sel = findSelected()) {
+        sel->ensureDefaultMaterial();
+        int idx = std::clamp(slotIndex, 0, static_cast<int>(sel->materials.size()) - 1);
+        auto& slot = sel->materials[idx];
+        slot.clearcoat = std::clamp(clearcoat, 0.0f, 1.0f);
+        slot.sheen = std::clamp(sheen, 0.0f, 1.0f);
+        slot.ior = std::clamp(ior, 1.0f, 2.5f);
+    }
+}
+
 void ForgeEngine::setMaterialSlotTexture(int slotIndex, int mapType, int width, int height, const uint8_t* rgba) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!rgba || width <= 0 || height <= 0 || mapType < 0 || mapType > 5) return;
@@ -2864,7 +2894,7 @@ std::string ForgeEngine::getSceneStateJson() {
             ss << "{\"name\":\"Material 1\",\"r\":" << o.color.x << ",\"g\":" << o.color.y << ",\"b\":" << o.color.z
                << ",\"metal\":" << o.metallic << ",\"rough\":" << o.roughness << ",\"emit\":" << o.emission
                << ",\"alpha\":" << o.alpha << ",\"alphaMode\":" << (o.alpha < 0.99f ? 2 : 0)
-               << ",\"ds\":false,\"nStr\":1.00,\"uvSX\":1.00,\"uvSY\":1.00,\"uvOX\":0.00,\"uvOY\":0.00,\"maps\":0}";
+               << ",\"ds\":false,\"nStr\":1.00,\"cc\":0.00,\"sh\":0.00,\"ior\":1.50,\"uvSX\":1.00,\"uvSY\":1.00,\"uvOX\":0.00,\"uvOY\":0.00,\"maps\":0}";
         } else {
             for (size_t m = 0; m < o.materials.size(); ++m) {
                 const auto& ms = o.materials[m];
@@ -2874,6 +2904,7 @@ std::string ForgeEngine::getSceneStateJson() {
                    << ",\"alpha\":" << ms.opacity << ",\"alphaMode\":" << ms.alphaMode
                    << ",\"ds\":" << (ms.doubleSided ? "true" : "false")
                    << ",\"nStr\":" << ms.normalStrength
+                   << ",\"cc\":" << ms.clearcoat << ",\"sh\":" << ms.sheen << ",\"ior\":" << ms.ior
                    << ",\"uvSX\":" << ms.uvScaleX << ",\"uvSY\":" << ms.uvScaleY
                    << ",\"uvOX\":" << ms.uvOffsetX << ",\"uvOY\":" << ms.uvOffsetY
                    << ",\"maps\":" << ms.mapBitmask() << "}"

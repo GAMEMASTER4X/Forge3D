@@ -199,6 +199,11 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMaterialSlo
         uvScaleX, uvScaleY, uvOffX, uvOffY
     );
 }
+JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMaterialSlotAdvanced(
+    JNIEnv*, jobject, jint slotIndex, jfloat clearcoat, jfloat sheen, jfloat ior
+) {
+    engine().setMaterialSlotAdvanced(slotIndex, clearcoat, sheen, ior);
+}
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMaterialSlotTexture(
     JNIEnv* env, jobject, jint slotIndex, jint mapType, jint width, jint height, jbyteArray rgbaArr
 ) {
