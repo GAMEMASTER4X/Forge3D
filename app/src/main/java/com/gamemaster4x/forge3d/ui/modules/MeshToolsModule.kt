@@ -30,6 +30,12 @@ import kotlin.math.roundToInt
 
 private val HoloCyan = Color(0xFF28D8FF)
 
+private data class MeshOpItem(
+    val label: String,
+    val icon: ForgeIconType,
+    val action: () -> Unit
+)
+
 /**
  * Modular Mesh Tools Panel (Wrench Icon — Phase 1.13.6 Part 4).
  * Features Forge3D Signature Hologram Smart Mirror (±X/±Y/±Z, Laser Seam, Cyan Hologram,
@@ -333,32 +339,32 @@ fun MeshToolsModulePanel(
             letterSpacing = 0.8.sp
         )
         val meshOps = listOf(
-            Triple("Inset", ForgeIconType.INSET) {
+            MeshOpItem("Inset", ForgeIconType.INSET) {
                 val ok = NativeEngine.applyInsetFaces(0.22f)
                 onRenderAndRefresh()
                 onShowToast(if (ok) "Inset applied" else "Mesh locked or too dense", !ok)
             },
-            Triple("Subdivide", ForgeIconType.SUBDIVIDE) {
+            MeshOpItem("Subdivide", ForgeIconType.SUBDIVIDE) {
                 val ok = NativeEngine.applySubdivideMesh()
                 onRenderAndRefresh()
                 onShowToast(if (ok) "Subdivided (1→4 tris)" else "Max triangle budget reached", !ok)
             },
-            Triple("Bridge", ForgeIconType.BRIDGE) {
+            MeshOpItem("Bridge", ForgeIconType.BRIDGE) {
                 val ok = NativeEngine.applyBridgeMesh()
                 onRenderAndRefresh()
                 onShowToast(if (ok) "Boundary seams bridged" else "Bridge skipped", !ok)
             },
-            Triple("Merge", ForgeIconType.MERGE) {
+            MeshOpItem("Merge", ForgeIconType.MERGE) {
                 val ok = NativeEngine.applyMergeByDistance(0.02f)
                 onRenderAndRefresh()
                 onShowToast(if (ok) "Close vertices merged" else "Merge skipped", !ok)
             },
-            Triple("Spin", ForgeIconType.SPIN) {
+            MeshOpItem("Spin", ForgeIconType.SPIN) {
                 val ok = NativeEngine.applySpinMesh(2, 6)
                 onRenderAndRefresh()
                 onShowToast(if (ok) "Spun 6× around Z" else "Spin limit reached", !ok)
             },
-            Triple("Decimate", ForgeIconType.SLICE_SCISSORS) {
+            MeshOpItem("Decimate", ForgeIconType.SLICE_SCISSORS) {
                 NativeEngine.applyDecimateModifier()
                 onRenderAndRefresh()
                 onShowToast("Mesh decimated", false)

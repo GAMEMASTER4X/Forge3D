@@ -150,35 +150,35 @@ JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyDecimateM
 }
 JNIEXPORT void JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_setMirrorPreview(
     JNIEnv*, jobject, jboolean enabled, jint signedAxis, jfloat pivotOffset, jboolean weldSeam, jboolean selectionOnly) {
-    gEngine->setMirrorPreview(enabled == JNI_TRUE, signedAxis, pivotOffset, weldSeam == JNI_TRUE, selectionOnly == JNI_TRUE);
+    engine().setMirrorPreview(enabled == JNI_TRUE, signedAxis, pivotOffset, weldSeam == JNI_TRUE, selectionOnly == JNI_TRUE);
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySmartMirror(
     JNIEnv*, jobject, jint signedAxis, jfloat pivotOffset, jboolean weldSeam, jboolean bisect) {
-    return gEngine->applySmartMirror(signedAxis, pivotOffset, weldSeam == JNI_TRUE, bisect == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+    return engine().applySmartMirror(signedAxis, pivotOffset, weldSeam == JNI_TRUE, bisect == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySubdivideMesh(JNIEnv*, jobject) {
-    return gEngine->applySubdivideMesh() ? JNI_TRUE : JNI_FALSE;
+    return engine().applySubdivideMesh() ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyInsetFaces(JNIEnv*, jobject, jfloat amount) {
-    return gEngine->applyInsetFaces(amount) ? JNI_TRUE : JNI_FALSE;
+    return engine().applyInsetFaces(amount) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyMergeByDistance(JNIEnv*, jobject, jfloat threshold) {
-    return gEngine->applyMergeByDistance(threshold) ? JNI_TRUE : JNI_FALSE;
+    return engine().applyMergeByDistance(threshold) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyExtrudeMesh(JNIEnv*, jobject, jfloat amount) {
-    return gEngine->applyExtrudeMesh(amount) ? JNI_TRUE : JNI_FALSE;
+    return engine().applyExtrudeMesh(amount) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyBevelMesh(JNIEnv*, jobject, jfloat amount) {
-    return gEngine->applyBevelMesh(amount) ? JNI_TRUE : JNI_FALSE;
+    return engine().applyBevelMesh(amount) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyLoopCutMesh(JNIEnv*, jobject, jint axis, jfloat offset) {
-    return gEngine->applyLoopCutMesh(axis, offset) ? JNI_TRUE : JNI_FALSE;
+    return engine().applyLoopCutMesh(axis, offset) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applySpinMesh(JNIEnv*, jobject, jint axis, jint steps) {
-    return gEngine->applySpinMesh(axis, steps) ? JNI_TRUE : JNI_FALSE;
+    return engine().applySpinMesh(axis, steps) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jboolean JNICALL Java_com_gamemaster4x_forge3d_NativeEngine_applyBridgeMesh(JNIEnv*, jobject) {
-    return gEngine->applyBridgeMesh() ? JNI_TRUE : JNI_FALSE;
+    return engine().applyBridgeMesh() ? JNI_TRUE : JNI_FALSE;
 }
 
 
