@@ -157,7 +157,7 @@ fun MeshToolsModulePanel(
             }
         ) {
             // Scope: Object | Selection
-            Text("Scope", color = ForgeColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            Text("Scope", color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(false to "Object", true to "Selection").forEach { (selOnly, lbl) ->
                     val active = mirrorSelectionOnly == selOnly
@@ -190,7 +190,7 @@ fun MeshToolsModulePanel(
             }
 
             // 6 Signed Axes (+X, -X, +Y, -Y, +Z, -Z)
-            Text("Axis", color = ForgeColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            Text("Axis", color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 listOf("+X", "-X", "+Y", "-Y", "+Z", "-Z").forEachIndexed { idx, lbl ->
                     val active = mirrorSignedAxis == idx
@@ -223,7 +223,7 @@ fun MeshToolsModulePanel(
             }
 
             // Pivot: Center | Drag
-            Text("Pivot", color = ForgeColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            Text("Pivot", color = ForgeColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(false to "Center", true to "Drag Seam").forEach { (isDrag, lbl) ->
                     val active = mirrorDragPivot == isDrag
@@ -333,7 +333,7 @@ fun MeshToolsModulePanel(
         // 2. TOPOLOGY & MESH OPERATIONS (REAL C++17!)
         Text(
             "TOPOLOGY (C++17)",
-            color = ForgeColors.TextMuted,
+            color = ForgeColors.TextSecondary,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp
@@ -404,7 +404,7 @@ fun MeshToolsModulePanel(
         // 3. SHADING
         Text(
             "SHADING",
-            color = ForgeColors.TextMuted,
+            color = ForgeColors.TextSecondary,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp
@@ -446,7 +446,7 @@ fun MeshToolsModulePanel(
         // 4. GENERATORS (Array, Solidify)
         Text(
             "GENERATORS",
-            color = ForgeColors.TextMuted,
+            color = ForgeColors.TextSecondary,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp
@@ -618,7 +618,7 @@ private fun MiniToggleChip(
         )
         Text(
             if (checked) "ON" else "OFF",
-            color = if (checked) ForgeColors.BlenderOrange else ForgeColors.TextMuted,
+            color = if (checked) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
             fontSize = 8.5.sp,
             fontWeight = FontWeight.Bold
         )
@@ -663,7 +663,7 @@ private fun ExpandableToolCard(
                 ForgeIcon(icon, if (expanded) ForgeColors.BlenderOrange else ForgeColors.TextSecondary, 14.dp)
                 Column {
                     Text(title, color = ForgeColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(subtitle, color = if (accentBorder) HoloCyan else ForgeColors.TextMuted, fontSize = 8.5.sp, maxLines = 1)
+                    Text(subtitle, color = if (accentBorder) HoloCyan else ForgeColors.TextSecondary, fontSize = 8.5.sp, maxLines = 1)
                 }
             }
             ForgeIcon(
