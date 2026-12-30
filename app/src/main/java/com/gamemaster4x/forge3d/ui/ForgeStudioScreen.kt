@@ -160,6 +160,7 @@ private fun Modifier.forgePressable(
 fun ForgeStudioScreen(
     projectName: String,
     sceneVersion: Int,
+    initialTool: Int = 0,
     onRequestImportImagePlane: () -> Unit,
     pbrThumbnails: Map<String, Bitmap> = emptyMap(),
     onRequestPickPbrMap: (Int, Int, Int) -> Unit = { _, _, _ -> },
@@ -178,7 +179,7 @@ fun ForgeStudioScreen(
 
     var appMode by remember { mutableIntStateOf(0) }        // 0=Object, 1=Edit
     var editSubMode by remember { mutableIntStateOf(0) }    // 0=Vertex, 1=Edge, 2=Face
-    var activeTool by remember { mutableIntStateOf(1) }     // 0=Select, 1=Move, 2=Rotate, 3=Scale
+    var activeTool by remember { mutableIntStateOf(initialTool) } // 0=Select, 1=Move, 2=Rotate, 3=Scale
     var shadingMode by remember { mutableIntStateOf(2) }    // 0=Wire, 1=Solid, 2=Shaded, 3=MatCap
     var isOrtho by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(false) }
@@ -249,6 +250,13 @@ fun ForgeStudioScreen(
         snapshot = snap
         isOrtho = snap.isOrtho
         snapEnabled = snap.snapEnabled
+    }
+
+    LaunchedEffect(Unit) {
+        activeTool = initialTool
+        NativeEngine.setActiveTool(initialTool)
+        refresh()
+        viewportRef?.requestRender()
     }
 
     LaunchedEffect(sceneVersion) {

@@ -20,6 +20,7 @@ import com.gamemaster4x.forge3d.audio.ForgeSoundEngine
 import com.gamemaster4x.forge3d.data.ForgeProject
 import com.gamemaster4x.forge3d.data.ModelImporter
 import kotlin.math.abs
+import com.gamemaster4x.forge3d.data.PluginRepository
 import com.gamemaster4x.forge3d.data.ProjectRepository
 import com.gamemaster4x.forge3d.ui.ForgeStudioScreen
 import com.gamemaster4x.forge3d.ui.HomeScreen
@@ -31,6 +32,8 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
 
     private lateinit var repo: ProjectRepository
+    private lateinit var pluginRepo: PluginRepository
+    private var onPluginsChanged: (() -> Unit)? = null
     private var pendingExportData: String = ""
     private var pendingExportPngBytes: ByteArray? = null
     private var pendingBackupProjectId: String? = null
@@ -94,6 +97,39 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             handleImportedUri(uri)
+        }
+    }
+
+    // Phase 1.13.6 Part 2: Install .f3p / .zip Forge3D Plugin Packs
+    private val pickPluginLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val fileName = resolveDisplayName(uri)
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val res = pluginRepo.installPluginFromStream(stream, fileName)
+                    res.onSuccess { installed ->
+                        ForgeSoundEngine.play(UiSfx.PRIMARY)
+                        onPluginsChanged?.invoke()
+                        Toast.makeText(
+                            this,
+                            "Installed ${installed.name} v${installed.version}!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }.onFailure { err ->
+                        ForgeSoundEngine.play(UiSfx.CLOSE)
+                        Toast.makeText(
+                            this,
+                            "Plugin install failed: ${err.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } catch (e: Exception) {
+                ForgeSoundEngine.play(UiSfx.CLOSE)
+                Toast.makeText(this, "Plugin error: ${e.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -295,11 +331,14 @@ class MainActivity : ComponentActivity() {
         ForgeSoundEngine.init(applicationContext)
         enableFullscreenImmersive()
         repo = ProjectRepository(this)
+        pluginRepo = PluginRepository(this)
 
         setContent {
             var showSplash by remember { mutableStateOf(true) }
             var projects by remember { mutableStateOf(repo.listProjects()) }
+            var plugins by remember { mutableStateOf(pluginRepo.listPlugins()) }
             var activeProject by remember { mutableStateOf<ForgeProject?>(null) }
+            var initialStudioTool by remember { mutableIntStateOf(1) } // 1=Move (new), 0=Hand/Select (reopen)
             var sceneVersion by remember { mutableIntStateOf(0) }
             val pbrThumbnails = remember { mutableStateMapOf<String, Bitmap>() }
             var suggestedName by remember { mutableStateOf(repo.generateUniqueProjectName()) }
@@ -329,10 +368,12 @@ class MainActivity : ComponentActivity() {
 
             DisposableEffect(Unit) {
                 onProjectsChanged = { reloadProjects() }
+                onPluginsChanged = { plugins = pluginRepo.listPlugins() }
                 onPauseAutoSave = { persistActiveProject(null) }
                 onPbrMapLoaded = { key, bmp -> pbrThumbnails[key] = bmp }
                 onSceneImported = { created ->
                     if (created != null) {
+                        initialStudioTool = 0 // Safe Hand/Select when opening imported/restored scene
                         activeProject = created
                     } else {
                         persistActiveProject()
@@ -341,6 +382,7 @@ class MainActivity : ComponentActivity() {
                 }
                 onDispose {
                     onProjectsChanged = null
+                    onPluginsChanged = null
                     onSceneImported = null
                     onPauseAutoSave = null
                     onPbrMapLoaded = null
@@ -369,10 +411,12 @@ class MainActivity : ComponentActivity() {
                                 triCount = snap.totalTris
                             )
                             reloadProjects()
+                            initialStudioTool = 1 // New project starts with Move tool selected
                             activeProject = created
                             sceneVersion++
                         },
                         onOpenProject = { proj ->
+                            initialStudioTool = 0 // Reopening existing project defaults to Hand/Select tool
                             val savedF3d = repo.readProjectF3d(proj.id)
                             if (savedF3d != null && NativeEngine.loadF3D(savedF3d)) {
                                 activeProject = proj
@@ -419,12 +463,30 @@ class MainActivity : ComponentActivity() {
                             pendingImportMode = "RESTORE_BACKUP"
                             pendingImportProjectName = ""
                             openDocLauncher.launch(arrayOf("*/*"))
+                        },
+                        plugins = plugins,
+                        onRequestInstallPlugin = {
+                            pickPluginLauncher.launch(arrayOf("*/*"))
+                        },
+                        onTogglePlugin = { id, enabled ->
+                            pluginRepo.setEnabled(id, enabled)
+                            plugins = pluginRepo.listPlugins()
+                        },
+                        onUpdatePluginSetting = { id, key, value ->
+                            pluginRepo.updateSetting(id, key, value)
+                            plugins = pluginRepo.listPlugins()
+                        },
+                        onUninstallPlugin = { id ->
+                            pluginRepo.uninstallPlugin(id)
+                            plugins = pluginRepo.listPlugins()
+                            Toast.makeText(this@MainActivity, "Plugin uninstalled", Toast.LENGTH_SHORT).show()
                         }
                     )
                 } else {
                     ForgeStudioScreen(
                         projectName = current.name,
                         sceneVersion = sceneVersion,
+                        initialTool = initialStudioTool,
                         onRequestImportImagePlane = {
                             pickRefImageLauncher.launch(arrayOf("image/*"))
                         },

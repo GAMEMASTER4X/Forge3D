@@ -43,7 +43,9 @@ enum class ForgeIconType {
     // Phase 1.13.5 Part 8 Audio SFX Toggle Icons (Official Lucide)
     VOLUME_ON, VOLUME_OFF,
     // Phase 1.13.6 Part 1 Outliner Module Icons (Official Lucide)
-    LOCK, UNLOCK, EYE_OFF, FOLDER, FOLDER_PLUS, CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, LIST_CHECKS
+    LOCK, UNLOCK, EYE_OFF, FOLDER, FOLDER_PLUS, CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, LIST_CHECKS,
+    // Phase 1.13.6 Part 2 Plugin Manager Icon (Official Lucide)
+    PUZZLE
 }
 
 private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
@@ -107,6 +109,7 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.CHEVRON_RIGHT -> Lucide.ChevronRight
     ForgeIconType.SEARCH -> Lucide.Search
     ForgeIconType.LIST_CHECKS -> Lucide.ListChecks
+    ForgeIconType.PUZZLE -> Lucide.Puzzle
     else -> null
 }
 

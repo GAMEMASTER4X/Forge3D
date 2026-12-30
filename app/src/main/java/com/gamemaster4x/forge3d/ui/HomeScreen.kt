@@ -52,7 +52,9 @@ import com.gamemaster4x.forge3d.audio.UiSfx
 import com.gamemaster4x.forge3d.data.AssetCatalog
 import com.gamemaster4x.forge3d.data.AssetCategory
 import com.gamemaster4x.forge3d.data.ForgeProject
+import com.gamemaster4x.forge3d.data.InstalledPlugin
 import com.gamemaster4x.forge3d.ui.icons.ForgeIcon
+import com.gamemaster4x.forge3d.ui.modules.PluginsManagerTab
 import com.gamemaster4x.forge3d.ui.icons.ForgeIconType
 import com.gamemaster4x.forge3d.ui.theme.ForgeColors
 import java.io.File
@@ -63,7 +65,8 @@ import java.util.Locale
 private enum class HomeTab(val label: String) {
     PROJECTS("Projects"),
     TEMPLATES("Templates"),
-    BACKUPS("Backups")
+    BACKUPS("Backups"),
+    PLUGINS("Plugins")
 }
 
 private enum class TemplateFilter(val label: String) {
@@ -113,7 +116,12 @@ fun HomeScreen(
     onBackupProjectF3d: (ForgeProject) -> Unit,
     onExportProjectObj: (ForgeProject) -> Unit,
     onRequestImportFile: (projectName: String) -> Unit,
-    onRequestRestoreBackup: () -> Unit
+    onRequestRestoreBackup: () -> Unit,
+    plugins: List<InstalledPlugin> = emptyList(),
+    onRequestInstallPlugin: () -> Unit = {},
+    onTogglePlugin: (String, Boolean) -> Unit = { _, _ -> },
+    onUpdatePluginSetting: (String, String, Float) -> Unit = { _, _, _ -> },
+    onUninstallPlugin: (String) -> Unit = {}
 ) {
     var activeTab by remember { mutableStateOf(HomeTab.PROJECTS) }
     var templateFilter by remember { mutableStateOf(TemplateFilter.ALL) }
@@ -402,6 +410,26 @@ fun HomeScreen(
                             ) {
                                 ForgeIcon(ForgeIconType.FOLDER_OPEN, Color.White, 14.dp)
                                 Text("Restore Backup", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        activeTab == HomeTab.PLUGINS -> {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
+                                    )
+                                    .clickable {
+                                        ForgeSoundEngine.play(UiSfx.PRIMARY)
+                                        onRequestInstallPlugin()
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                ForgeIcon(ForgeIconType.ADD, Color.White, 15.dp)
+                                Text("Install .F3P", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -696,6 +724,17 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+
+                HomeTab.PLUGINS -> {
+                    PluginsManagerTab(
+                        plugins = plugins,
+                        glowPulse = glowPulse,
+                        onRequestInstallPlugin = onRequestInstallPlugin,
+                        onTogglePlugin = onTogglePlugin,
+                        onUpdatePluginSetting = onUpdatePluginSetting,
+                        onUninstallPlugin = onUninstallPlugin
+                    )
                 }
             }
         }

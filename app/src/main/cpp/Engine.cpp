@@ -1851,12 +1851,15 @@ void ForgeEngine::onTouchDrag(float dx, float dy) {
     }
 
     // Screen-Space Free Move (activeAxis_ == 3)
+    // Uses exact camera view basis from getViewProj() so finger drag matches screen 1:1 at every yaw/pitch (incl. Top-Down)
     if (activeTool_ == 1 && activeAxis_ == 3) {
         Vec3 eye = getCameraPosition();
-        Vec3 forward = (target_ - eye).normalized();
-        Vec3 worldUp = (std::abs(forward.z) > 0.95f) ? Vec3(0, 1, 0) : Vec3(0, 0, 1);
-        Vec3 right = cross(forward, worldUp).normalized();
-        Vec3 up    = cross(right, forward).normalized();
+        Vec3 upVec = (std::abs(pitch_) > 87.5f)
+            ? Vec3(-std::cos(deg2rad(yaw_)), -std::sin(deg2rad(yaw_)), 0.0f)
+            : Vec3(0.0f, 0.0f, 1.0f);
+        Mat4 view = Mat4::lookAt(eye, target_, upVec);
+        Vec3 right(view.m[0], view.m[4], view.m[8]);
+        Vec3 up(view.m[1], view.m[5], view.m[9]);
         float speed = distance_ * 0.0022f;
         sel->position = sel->position + right * (dx * speed) - up * (dy * speed);
         if (snapEnabled_) {
