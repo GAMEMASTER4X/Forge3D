@@ -740,7 +740,7 @@ fun MaterialModulePanel(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         pair.forEach { (mapType, label) ->
-                            val hasMap = (mat.mapMask and (1 shl mapType)) != 0
+                            val hasMap = mat.hasMap(mapType)
                             val thumbKey = "${sel.id}_${activeSlotIdx}_$mapType"
                             val thumb = pbrThumbnails[thumbKey]
 
