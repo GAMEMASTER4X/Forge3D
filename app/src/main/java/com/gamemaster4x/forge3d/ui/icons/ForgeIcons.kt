@@ -39,7 +39,9 @@ enum class ForgeIconType {
     ASSET_CAR, ASSET_TREE, ASSET_HOUSE, ASSET_ROCKET, ASSET_CHAIR, ASSET_HUMAN,
     ASSET_CIRCLE, ASSET_TRIANGLE, ASSET_STAR, ASSET_HEXAGON, ASSET_CYLINDER, ASSET_CONE, ASSET_PYRAMID,
     // Phase 1.12 Verified Lucide & Custom CAD Icons
-    JOIN_COMBINE, SLICE_SCISSORS, TRACE_PEN, GRAPH_SHEET, SHAPE_MOLD
+    JOIN_COMBINE, SLICE_SCISSORS, TRACE_PEN, GRAPH_SHEET, SHAPE_MOLD,
+    // Phase 1.13.5 Part 8 Audio SFX Toggle Icons (Official Lucide)
+    VOLUME_ON, VOLUME_OFF
 }
 
 private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
@@ -92,6 +94,8 @@ private fun lucideVectorFor(type: ForgeIconType): ImageVector? = when (type) {
     ForgeIconType.JOIN_COMBINE -> Lucide.Combine
     ForgeIconType.SLICE_SCISSORS -> Lucide.Scissors
     ForgeIconType.TRACE_PEN -> Lucide.PenTool
+    ForgeIconType.VOLUME_ON -> Lucide.Volume2
+    ForgeIconType.VOLUME_OFF -> Lucide.VolumeX
     else -> null
 }
 

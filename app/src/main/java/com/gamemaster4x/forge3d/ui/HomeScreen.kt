@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gamemaster4x.forge3d.audio.ForgeSoundEngine
+import com.gamemaster4x.forge3d.audio.UiSfx
 import com.gamemaster4x.forge3d.data.AssetCatalog
 import com.gamemaster4x.forge3d.data.AssetCategory
 import com.gamemaster4x.forge3d.data.ForgeProject
@@ -252,7 +254,10 @@ fun HomeScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .clickable { activeTab = tab }
+                                    .clickable {
+                                        ForgeSoundEngine.play(UiSfx.TAB)
+                                        activeTab = tab
+                                    }
                                     .padding(vertical = 4.dp)
                             ) {
                                 Text(
@@ -283,6 +288,28 @@ fun HomeScreen(
                                 )
                             }
                         }
+
+                        // Subtle Sound SFX ON/OFF Lucide Toggle
+                        val sfxOn = ForgeSoundEngine.isEnabled
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sfxOn) ElectricOrange.copy(alpha = 0.14f) else Color(0x88161A22))
+                                .border(
+                                    1.dp,
+                                    if (sfxOn) ElectricOrange.copy(alpha = 0.42f) else GlassBorder,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable { ForgeSoundEngine.toggleEnabled() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ForgeIcon(
+                                type = if (sfxOn) ForgeIconType.VOLUME_ON else ForgeIconType.VOLUME_OFF,
+                                tint = if (sfxOn) ElectricOrange else Color(0xFF7B8290),
+                                size = 14.dp
+                            )
+                        }
                     }
                 }
 
@@ -298,7 +325,10 @@ fun HomeScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xB8181C24))
                                     .border(1.dp, GlassBorder, RoundedCornerShape(10.dp))
-                                    .clickable { onRequestRestoreBackup() }
+                                    .clickable {
+                                        ForgeSoundEngine.play(UiSfx.TAP)
+                                        onRequestRestoreBackup()
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -312,7 +342,10 @@ fun HomeScreen(
                                     .background(
                                         Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
                                     )
-                                    .clickable { showCreateModal = true }
+                                    .clickable {
+                                        ForgeSoundEngine.play(UiSfx.MODAL)
+                                        showCreateModal = true
+                                    }
                                     .padding(horizontal = 13.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -336,7 +369,10 @@ fun HomeScreen(
                                             if (active) ElectricOrange.copy(alpha = 0.85f) else GlassBorder,
                                             RoundedCornerShape(20.dp)
                                         )
-                                        .clickable { templateFilter = f }
+                                        .clickable {
+                                            ForgeSoundEngine.play(UiSfx.TAB)
+                                            templateFilter = f
+                                        }
                                         .padding(horizontal = 11.dp, vertical = 5.dp)
                                 ) {
                                     Text(
@@ -356,7 +392,10 @@ fun HomeScreen(
                                     .background(
                                         Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
                                     )
-                                    .clickable { onRequestRestoreBackup() }
+                                    .clickable {
+                                        ForgeSoundEngine.play(UiSfx.TAP)
+                                        onRequestRestoreBackup()
+                                    }
                                     .padding(horizontal = 13.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -376,8 +415,14 @@ fun HomeScreen(
                 HomeTab.PROJECTS -> {
                     if (projects.isEmpty()) {
                         Concept3HeroContent(
-                            onCreateFirst = { showCreateModal = true },
-                            onImportModel = { onRequestRestoreBackup() }
+                            onCreateFirst = {
+                                ForgeSoundEngine.play(UiSfx.MODAL)
+                                showCreateModal = true
+                            },
+                            onImportModel = {
+                                ForgeSoundEngine.play(UiSfx.TAP)
+                                onRequestRestoreBackup()
+                            }
                         )
                     } else {
                         LazyVerticalGrid(
@@ -429,6 +474,7 @@ fun HomeScreen(
                                     .background(GlassCardBg)
                                     .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
                                     .clickable {
+                                        ForgeSoundEngine.play(UiSfx.PRIMARY)
                                         onCreateProject(onRefreshSuggestedName(), tpl.starterTypeId)
                                     }
                                     .padding(14.dp),
@@ -501,7 +547,10 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xB8151922))
-                                .clickable { onRequestRestoreBackup() }
+                                .clickable {
+                                    ForgeSoundEngine.play(UiSfx.TAP)
+                                    onRequestRestoreBackup()
+                                }
                         ) {
                             Canvas(modifier = Modifier.matchParentSize()) {
                                 val strokePx = 1.4.dp.toPx()
@@ -617,7 +666,10 @@ fun HomeScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .background(Color(0xFF1E222D))
                                                     .border(1.dp, GlassBorder, RoundedCornerShape(8.dp))
-                                                    .clickable { onExportProjectObj(proj) }
+                                                    .clickable {
+                                                        ForgeSoundEngine.play(UiSfx.TAP)
+                                                        onExportProjectObj(proj)
+                                                    }
                                                     .padding(horizontal = 9.dp, vertical = 6.dp)
                                             ) {
                                                 Text(".OBJ", color = Color(0xFFD0D5DF), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
@@ -627,7 +679,10 @@ fun HomeScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .background(ElectricOrange.copy(alpha = 0.18f))
                                                     .border(1.dp, ElectricOrange.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                                    .clickable { onBackupProjectF3d(proj) }
+                                                    .clickable {
+                                                        ForgeSoundEngine.play(UiSfx.PRIMARY)
+                                                        onBackupProjectF3d(proj)
+                                                    }
                                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1144,7 +1199,10 @@ private fun ProjectCard(
             .clip(RoundedCornerShape(14.dp))
             .background(GlassCardBg)
             .then(cardBorderModifier)
-            .clickable { onOpen() }
+            .clickable {
+                ForgeSoundEngine.play(UiSfx.PRIMARY)
+                onOpen()
+            }
     ) {
         // Real 3D Last-Scene Snapshot Thumbnail (or 3D Shaded Starter Preview fallback)
         Box(
@@ -1210,7 +1268,10 @@ private fun ProjectCard(
                         .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xC012151C))
-                        .clickable { menuOpen = true },
+                        .clickable {
+                            ForgeSoundEngine.play(UiSfx.MODAL)
+                            menuOpen = true
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     ForgeIcon(ForgeIconType.MORE_VERT, Color.White, 16.dp)
@@ -1242,7 +1303,7 @@ private fun ProjectCard(
                     )
                     DropdownMenuItem(
                         text = { Text("Delete", color = ForgeColors.AxisRed, fontSize = 12.sp) },
-                        onClick = { menuOpen = false; onDelete() }
+                        onClick = { menuOpen = false; ForgeSoundEngine.play(UiSfx.DELETE); onDelete() }
                     )
                 }
             }
@@ -1451,7 +1512,10 @@ private fun CreateNewProjectModal(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .background(Color(0xFF23252C))
-                        .clickable { onDismiss() }
+                        .clickable {
+                            ForgeSoundEngine.play(UiSfx.CLOSE)
+                            onDismiss()
+                        }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text("Cancel", color = ForgeColors.TextSecondary, fontSize = 12.sp)
@@ -1462,6 +1526,7 @@ private fun CreateNewProjectModal(
                         .clip(RoundedCornerShape(9.dp))
                         .background(ElectricOrange)
                         .clickable {
+                            ForgeSoundEngine.play(UiSfx.PRIMARY)
                             onCreate(projectName.trim().ifEmpty { initialName }, selectedStarterId)
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp)

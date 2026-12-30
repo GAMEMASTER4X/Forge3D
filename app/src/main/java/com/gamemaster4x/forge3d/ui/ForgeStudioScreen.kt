@@ -1,5 +1,8 @@
 package com.gamemaster4x.forge3d.ui
 
+import com.gamemaster4x.forge3d.audio.ForgeSoundEngine
+import com.gamemaster4x.forge3d.audio.UiSfx
+
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -669,7 +672,10 @@ fun ForgeStudioScreen(
                     .clip(RoundedCornerShape(12.dp))
                     .background(ForgeColors.BlenderOrange)
                     .blockViewportTouch()
-                    .clickable { triggerCleanRenderPng() }
+                    .clickable {
+                        ForgeSoundEngine.play(UiSfx.SHUTTER)
+                        triggerCleanRenderPng()
+                    }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -831,6 +837,7 @@ fun ForgeStudioScreen(
                     .size(28.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .clickable(enabled = snapshot.canUndo) {
+                        ForgeSoundEngine.play(UiSfx.TAP)
                         if (NativeEngine.undo()) {
                             viewportRef?.requestRender()
                             refresh()
@@ -849,6 +856,7 @@ fun ForgeStudioScreen(
                     .size(28.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .clickable(enabled = snapshot.canRedo) {
+                        ForgeSoundEngine.play(UiSfx.TAP)
                         if (NativeEngine.redo()) {
                             viewportRef?.requestRender()
                             refresh()
@@ -2762,6 +2770,7 @@ fun ForgeStudioScreen(
                                         .clickable {
                                             actionTargetIds.forEach { tid ->
                                                 NativeEngine.selectObjectById(tid)
+                                                ForgeSoundEngine.play(UiSfx.DELETE)
                                                 NativeEngine.deleteSelected()
                                             }
                                             joinIds = emptySet()
@@ -4121,7 +4130,10 @@ private fun CameraCapsuleStepper(
                     .clip(RoundedCornerShape(7.dp))
                     .background(Color(0xFF23252C))
                     .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                    .clickable { onValueChange((currentVal - step).coerceIn(minVal, maxVal)) },
+                    .clickable {
+                        ForgeSoundEngine.play(UiSfx.TAP)
+                        onValueChange((currentVal - step).coerceIn(minVal, maxVal))
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text("−", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -4199,7 +4211,10 @@ private fun CameraCapsuleStepper(
                     .clip(RoundedCornerShape(7.dp))
                     .background(Color(0xFF23252C))
                     .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(7.dp))
-                    .clickable { onValueChange((currentVal + step).coerceIn(minVal, maxVal)) },
+                    .clickable {
+                        ForgeSoundEngine.play(UiSfx.TAP)
+                        onValueChange((currentVal + step).coerceIn(minVal, maxVal))
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text("+", color = ForgeColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)

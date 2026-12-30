@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.gamemaster4x.forge3d.audio.ForgeSoundEngine
 import com.gamemaster4x.forge3d.data.ForgeProject
 import com.gamemaster4x.forge3d.data.ModelImporter
 import kotlin.math.abs
@@ -47,6 +48,11 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         onPauseAutoSave?.invoke()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        ForgeSoundEngine.release()
+        super.onDestroy()
     }
 
     private val saveDocLauncher = registerForActivityResult(
@@ -286,6 +292,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ForgeSoundEngine.init(applicationContext)
         enableFullscreenImmersive()
         repo = ProjectRepository(this)
 
