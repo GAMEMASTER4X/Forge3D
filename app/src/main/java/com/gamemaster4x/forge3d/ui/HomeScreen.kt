@@ -1,12 +1,6 @@
 package com.gamemaster4x.forge3d.ui
 
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
-import android.net.Uri
-import android.view.Surface
-import android.view.TextureView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -24,7 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
@@ -35,18 +29,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -71,21 +64,39 @@ private enum class HomeTab(val label: String) {
     BACKUPS("Backups")
 }
 
+private enum class TemplateFilter(val label: String) {
+    ALL("All"),
+    VEHICLES("Vehicles"),
+    ARCH("Arch"),
+    CHARACTERS("Characters")
+}
+
 private data class QuickTemplate(
     val title: String,
     val subtitle: String,
     val starterTypeId: Int,
-    val icon: ForgeIconType
+    val icon: ForgeIconType,
+    val filter: TemplateFilter,
+    val badge: String
 )
 
 private val kQuickTemplates = listOf(
-    QuickTemplate("Default Cube Studio", "Classic Blender-style starter cube", 0, ForgeIconType.OBJECT_PROPS),
-    QuickTemplate("Sports Car Studio", "Sleek aerodynamic low-poly sports car", 14, ForgeIconType.ASSET_CAR),
-    QuickTemplate("Suburban House", "Modern house with porch & chimney", 16, ForgeIconType.ASSET_HOUSE),
-    QuickTemplate("Humanoid Robot", "Articulated robot with 5-finger hands", 19, ForgeIconType.ASSET_HUMAN),
-    QuickTemplate("Sci-Fi Rocket", "Low-poly space rocket with 3 fins", 17, ForgeIconType.ASSET_ROCKET),
-    QuickTemplate("Empty 3D Grid", "Blank scene ready for custom import", -1, ForgeIconType.WIREFRAME)
+    QuickTemplate("Default Cube Studio", "Classic Blender-style starter cube", 0, ForgeIconType.OBJECT_PROPS, TemplateFilter.ALL, "Studio"),
+    QuickTemplate("Sports Car Studio", "Sleek aerodynamic low-poly sports car", 14, ForgeIconType.ASSET_CAR, TemplateFilter.VEHICLES, "Vehicles"),
+    QuickTemplate("Suburban House", "Modern house with porch & chimney", 16, ForgeIconType.ASSET_HOUSE, TemplateFilter.ARCH, "Arch"),
+    QuickTemplate("Humanoid Robot", "Articulated robot with 5-finger hands", 19, ForgeIconType.ASSET_HUMAN, TemplateFilter.CHARACTERS, "Characters"),
+    QuickTemplate("Sci-Fi Rocket", "Low-poly space rocket with 3 fins", 17, ForgeIconType.ASSET_ROCKET, TemplateFilter.VEHICLES, "Vehicles"),
+    QuickTemplate("Empty 3D Grid", "Blank scene ready for custom import", -1, ForgeIconType.WIREFRAME, TemplateFilter.ALL, "Blank")
 )
+
+private val ElectricOrange = Color(0xFFFF8C2E)
+private val ElectricOrangeDeep = Color(0xFFE86600)
+private val ElectricOrangeCore = Color(0xFFFFD4A8)
+private val ObsidianTop = Color(0xFF0A0C10)
+private val ObsidianMid = Color(0xFF10131A)
+private val ObsidianDeep = Color(0xFF07090D)
+private val GlassCardBg = Color(0xD613161E)
+private val GlassBorder = Color(0x28FFFFFF)
 
 @Composable
 fun HomeScreen(
@@ -103,140 +114,284 @@ fun HomeScreen(
     onRequestRestoreBackup: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(HomeTab.PROJECTS) }
+    var templateFilter by remember { mutableStateOf(TemplateFilter.ALL) }
     var showCreateModal by remember { mutableStateOf(false) }
     var renamingProject by remember { mutableStateOf<ForgeProject?>(null) }
     var renameText by remember { mutableStateOf("") }
+
+    val isEmptyHero = activeTab == HomeTab.PROJECTS && projects.isEmpty()
+
+    // Lightweight 60 FPS GPU-accelerated studio animations (zero video decoding lag!)
+    val infinite = rememberInfiniteTransition(label = "concept3StudioAnim")
+    val glowPulse by infinite.animateFloat(
+        initialValue = 0.68f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowPulse"
+    )
+    val slashTravel by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(3400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "slashTravel"
+    )
+    val kenBurnsScale by infinite.animateFloat(
+        initialValue = 1.00f,
+        targetValue = 1.048f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(9500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "kenBurnsScale"
+    )
+    val kenBurnsShift by infinite.animateFloat(
+        initialValue = -8f,
+        targetValue = 10f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(9500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "kenBurnsShift"
+    )
+    val emberDrift by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(7200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "emberDrift"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF17181C), Color(0xFF1E1F24), Color(0xFF141518))
+                Brush.linearGradient(
+                    listOf(ObsidianTop, ObsidianMid, ObsidianDeep)
                 )
             )
     ) {
+        // 1. Background Studio Layer
+        if (isEmptyHero) {
+            Concept3HeroBackdrop(
+                glowPulse = glowPulse,
+                slashTravel = slashTravel,
+                kenBurnsScale = kenBurnsScale,
+                kenBurnsShift = kenBurnsShift,
+                emberDrift = emberDrift
+            )
+        } else {
+            Concept3AmbientBackdrop(
+                glowPulse = glowPulse,
+                slashTravel = slashTravel,
+                emberDrift = emberDrift
+            )
+        }
+
+        // 2. Foreground Unified Layout (No boxed top bar, zero duplicate buttons!)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
-            // Top Bar (Window 1 Header)
+            // Unified Inline Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(ForgeColors.PanelDark)
-                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .heightIn(min = 38.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                // Left: Brand Logo + Divider + Inline Tabs
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
-                        contentDescription = "Forge3D",
-                        modifier = Modifier.size(30.dp).clip(CircleShape)
-                    )
-                    Column {
-                        Text(
-                            "Forge3D",
-                            color = ForgeColors.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.forge3d_topbar_logo),
+                            contentDescription = "Forge3D",
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
                         )
                         Text(
-                            "Mobile 3D Studio · Phase 1.13.5",
-                            color = ForgeColors.TextSecondary,
-                            fontSize = 10.sp
+                            text = "Forge3D",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Row(
+
+                    // Clean vertical divider
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF18191D))
-                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .width(1.dp)
+                            .height(18.dp)
+                            .background(Color.White.copy(alpha = 0.20f))
+                    )
+
+                    // Inline Tabs with Glowing Orange Underline
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         HomeTab.entries.forEach { tab ->
                             val selected = activeTab == tab
-                            Box(
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) ForgeColors.OrangeSoft else Color.Transparent)
                                     .clickable { activeTab = tab }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(vertical = 4.dp)
                             ) {
                                 Text(
-                                    tab.label,
-                                    color = if (selected) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    text = tab.label,
+                                    color = if (selected) ElectricOrange else Color(0xFF9AA1AF),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 46.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(
+                                            if (selected) {
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        ElectricOrange.copy(alpha = 0.55f),
+                                                        ElectricOrangeCore,
+                                                        ElectricOrange.copy(alpha = 0.55f)
+                                                    )
+                                                )
+                                            } else {
+                                                SolidColor(Color.Transparent)
+                                            }
+                                        )
                                 )
                             }
                         }
                     }
                 }
 
+                // Right: Contextual Actions ONLY (hidden on 0-Project Hero to avoid duplicates!)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF23252C))
-                            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp))
-                            .clickable { onRequestRestoreBackup() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ForgeIcon(ForgeIconType.IMPORT, ForgeColors.TextPrimary, 15.dp)
-                        Text("Import / Restore", color = ForgeColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
+                    when {
+                        activeTab == HomeTab.PROJECTS && projects.isNotEmpty() -> {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xB8181C24))
+                                    .border(1.dp, GlassBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onRequestRestoreBackup() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ForgeIcon(ForgeIconType.IMPORT, Color.White, 14.dp)
+                                Text("Import", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
+                                    )
+                                    .clickable { showCreateModal = true }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                ForgeIcon(ForgeIconType.ADD, Color.White, 15.dp)
+                                Text("New Project", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ForgeColors.BlenderOrange)
-                            .clickable { showCreateModal = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ForgeIcon(ForgeIconType.ADD, Color.White, 16.dp)
-                        Text("New Project", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        activeTab == HomeTab.TEMPLATES -> {
+                            TemplateFilter.entries.forEach { f ->
+                                val active = templateFilter == f
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(
+                                            if (active) ElectricOrange.copy(alpha = 0.22f) else Color(0xA6161A22)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (active) ElectricOrange.copy(alpha = 0.85f) else GlassBorder,
+                                            RoundedCornerShape(20.dp)
+                                        )
+                                        .clickable { templateFilter = f }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = f.label,
+                                        color = if (active) ElectricOrangeCore else Color(0xFFB3BAC6),
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+
+                        activeTab == HomeTab.BACKUPS -> {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
+                                    )
+                                    .clickable { onRequestRestoreBackup() }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ForgeIcon(ForgeIconType.FOLDER_OPEN, Color.White, 14.dp)
+                                Text("Restore Backup", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
 
             // Main Content Area
             when (activeTab) {
                 HomeTab.PROJECTS -> {
                     if (projects.isEmpty()) {
-                        ModernSciFiHeroCard(
+                        Concept3HeroContent(
                             onCreateFirst = { showCreateModal = true },
-                            onImportModel = { onRequestRestoreBackup() },
-                            onQuickBlankScene = { onCreateProject(onRefreshSuggestedName(), -1) },
-                            onQuickPrimitives = { showCreateModal = true }
+                            onImportModel = { onRequestRestoreBackup() }
                         )
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 158.dp),
+                            columns = GridCells.Adaptive(minSize = 166.dp),
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp)
                         ) {
-                            items(projects, key = { it.id }) { proj ->
+                            itemsIndexed(projects, key = { _, p -> p.id }) { idx, proj ->
                                 ProjectCard(
                                     project = proj,
+                                    isFeatured = idx == 0,
+                                    glowPulse = glowPulse,
                                     onOpen = { onOpenProject(proj) },
                                     onRename = {
                                         renamingProject = proj
@@ -253,40 +408,83 @@ fun HomeScreen(
                 }
 
                 HomeTab.TEMPLATES -> {
+                    val filteredTemplates = remember(templateFilter) {
+                        if (templateFilter == TemplateFilter.ALL) {
+                            kQuickTemplates
+                        } else {
+                            kQuickTemplates.filter { it.filter == templateFilter }
+                        }
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 220.dp),
+                        columns = GridCells.Adaptive(minSize = 215.dp),
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
                     ) {
-                        items(kQuickTemplates) { tpl ->
+                        items(filteredTemplates) { tpl ->
                             Column(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(ForgeColors.PanelDark)
-                                    .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
+                                    .background(GlassCardBg)
+                                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
                                     .clickable {
                                         onCreateProject(onRefreshSuggestedName(), tpl.starterTypeId)
                                     }
                                     .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF1E2027))
-                                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(10.dp)),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    if (tpl.starterTypeId >= 0) {
-                                        AssetPreview3D(typeId = tpl.starterTypeId, size = 40.dp)
-                                    } else {
-                                        ForgeIcon(tpl.icon, ForgeColors.BlenderOrange, 22.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF1A1E28))
+                                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (tpl.starterTypeId >= 0) {
+                                            AssetPreview3D(typeId = tpl.starterTypeId, size = 44.dp)
+                                        } else {
+                                            ForgeIcon(tpl.icon, ElectricOrange, 24.dp)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ElectricOrange.copy(alpha = 0.16f))
+                                            .border(1.dp, ElectricOrange.copy(alpha = 0.42f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = tpl.badge,
+                                            color = ElectricOrange,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
-                                Text(tpl.title, color = ForgeColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(tpl.subtitle, color = ForgeColors.TextSecondary, fontSize = 11.sp)
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = tpl.title,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = tpl.subtitle,
+                                        color = Color(0xFF9AA1AF),
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -297,82 +495,147 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
+                        // Dashed Quick-Import & Restore Banner
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF21242B))
-                                .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .background(Color(0xB8151922))
+                                .clickable { onRequestRestoreBackup() }
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                ForgeIcon(ForgeIconType.SHIELD_CHECK, ForgeColors.BlenderOrange, 26.dp)
-                                Column {
-                                    Text(
-                                        "Clear-Data-Safe External Backups (.F3D)",
-                                        color = ForgeColors.TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                val strokePx = 1.4.dp.toPx()
+                                val radiusPx = 14.dp.toPx()
+                                drawRoundRect(
+                                    color = ElectricOrange.copy(alpha = 0.65f * glowPulse),
+                                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                    style = Stroke(
+                                        width = strokePx,
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
                                     )
-                                    Text(
-                                        "Save any project to your phone storage as .F3D so even Android Clear Data or reinstall never deletes your 3D work.",
-                                        color = ForgeColors.TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
+                                )
                             }
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ForgeColors.BlenderOrange)
-                                    .clickable { onRequestRestoreBackup() }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                ForgeIcon(ForgeIconType.FOLDER_OPEN, Color.White, 15.dp)
-                                Text("Restore .F3D", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ElectricOrange.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ForgeIcon(ForgeIconType.SHIELD_CHECK, ElectricOrange, 22.dp)
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Tap to Import .F3D / .GLB / .OBJ / .STL / .ZIP Bundle",
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Clear-Data-Safe external backups — save .F3D files to phone storage so reinstall never loses your 3D work.",
+                                            color = Color(0xFF9AA1AF),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                ForgeIcon(ForgeIconType.IMPORT, ElectricOrange, 18.dp)
                             }
                         }
 
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 260.dp),
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(projects, key = { it.id }) { proj ->
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(ForgeColors.PanelDark)
-                                        .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(12.dp))
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(proj.name, color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val status = if (proj.lastBackupAt > 0L) "Backed up ${formatDateShort(proj.lastBackupAt)}" else "Local only — tap Backup"
-                                        Text(status, color = if (proj.lastBackupAt > 0L) ForgeColors.AxisGreen else ForgeColors.TextSecondary, fontSize = 11.sp)
-                                    }
+                        if (projects.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GlassCardBg)
+                                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No local projects yet — create a project or tap above to restore an .F3D backup.",
+                                    color = Color(0xFF9AA1AF),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 270.dp),
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(bottom = 12.dp)
+                            ) {
+                                items(projects, key = { it.id }) { proj ->
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(ForgeColors.OrangeSoft)
-                                            .clickable { onBackupProjectF3d(proj) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(GlassCardBg)
+                                            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        ForgeIcon(ForgeIconType.SAVE, ForgeColors.BlenderOrange, 14.dp)
-                                        Text("Backup", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = proj.name,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val status = if (proj.lastBackupAt > 0L) {
+                                                "Backed up ${formatDateShort(proj.lastBackupAt)}"
+                                            } else {
+                                                "Local only · ${proj.objectCount} obj"
+                                            }
+                                            Text(
+                                                text = status,
+                                                color = if (proj.lastBackupAt > 0L) ForgeColors.AxisGreen else Color(0xFF8F96A4),
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF1E222D))
+                                                    .border(1.dp, GlassBorder, RoundedCornerShape(8.dp))
+                                                    .clickable { onExportProjectObj(proj) }
+                                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(".OBJ", color = Color(0xFFD0D5DF), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(ElectricOrange.copy(alpha = 0.18f))
+                                                    .border(1.dp, ElectricOrange.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                                    .clickable { onBackupProjectF3d(proj) }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                ForgeIcon(ForgeIconType.SAVE, ElectricOrange, 13.dp)
+                                                Text("Backup", color = ElectricOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -405,7 +668,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .clickable { renamingProject = null },
                 contentAlignment = Alignment.Center
             ) {
@@ -425,7 +688,7 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF18191D))
-                            .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .border(1.dp, ElectricOrange.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         BasicTextField(
@@ -433,7 +696,7 @@ fun HomeScreen(
                             onValueChange = { if (it.length <= 40) renameText = it },
                             singleLine = true,
                             textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                            cursorBrush = SolidColor(ElectricOrange),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -453,7 +716,7 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ForgeColors.BlenderOrange)
+                                .background(ElectricOrange)
                                 .clickable {
                                     if (renameText.isNotBlank()) onRenameProject(target, renameText)
                                     renamingProject = null
@@ -469,9 +732,374 @@ fun HomeScreen(
     }
 }
 
+/**
+ * Concept 3 Diagonal-Split Hero Backdrop:
+ * - Right side: Watermark-free 2K WebP supercar artwork with 60 FPS GPU Ken Burns drift
+ * - Left side: Deep matte obsidian + subtle giant "3D" editorial watermark
+ * - Center diagonal: Animated multi-layered glowing electric-orange slash beam + floating embers
+ */
+@Composable
+private fun Concept3HeroBackdrop(
+    glowPulse: Float,
+    slashTravel: Float,
+    kenBurnsScale: Float,
+    kenBurnsShift: Float,
+    emberDrift: Float
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Right-side 2K Supercar Artwork (Watermark-free WebP, 60 FPS Ken Burns)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.64f)
+                .align(Alignment.CenterEnd)
+        ) {
+            Image(
+                painter = painterResource(id = com.gamemaster4x.forge3d.R.drawable.home_hero_car),
+                contentDescription = "Forge3D Studio Showcase",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = kenBurnsScale
+                        scaleY = kenBurnsScale
+                        translationX = kenBurnsShift
+                    }
+            )
+            // Subtle top & edge vignette for crisp header contrast
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0x99080A0E),
+                            0.24f to Color(0x18080A0E),
+                            0.82f to Color(0x14080A0E),
+                            1.0f to Color(0x88080A0E)
+                        )
+                    )
+            )
+        }
+
+        // 2. Left Diagonal Obsidian Mask + Subtle Giant "3D" Watermark + Glowing Slash Beams
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val topX = w * 0.54f
+            val botX = w * 0.43f
+
+            // Fill left polygon cleanly with deep obsidian studio gradient
+            val leftMask = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(topX, 0f)
+                lineTo(botX, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                path = leftMask,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF0A0C10), Color(0xFF0F1218), Color(0xFF0B0D12)),
+                    start = Offset(0f, 0f),
+                    end = Offset(topX, h)
+                )
+            )
+
+            // Soft warm ambient bleed right across the diagonal edge
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(
+                        ElectricOrange.copy(alpha = 0.0f),
+                        ElectricOrange.copy(alpha = 0.24f * glowPulse),
+                        ElectricOrange.copy(alpha = 0.06f)
+                    ),
+                    start = Offset(topX, 0f),
+                    end = Offset(botX, h)
+                ),
+                start = Offset(topX, 0f),
+                end = Offset(botX, h),
+                strokeWidth = 34.dp.toPx(),
+                cap = StrokeCap.Butt
+            )
+
+            // Mid neon orange glow beam
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(
+                        ElectricOrange.copy(alpha = 0.25f),
+                        ElectricOrange.copy(alpha = 0.85f * glowPulse),
+                        ElectricOrange.copy(alpha = 0.45f)
+                    ),
+                    start = Offset(topX, 0f),
+                    end = Offset(botX, h)
+                ),
+                start = Offset(topX, 0f),
+                end = Offset(botX, h),
+                strokeWidth = 6.dp.toPx(),
+                cap = StrokeCap.Butt
+            )
+
+            // Razor-sharp core light beam
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(
+                        ElectricOrange.copy(alpha = 0.7f),
+                        ElectricOrangeCore,
+                        ElectricOrange
+                    ),
+                    start = Offset(topX, 0f),
+                    end = Offset(botX, h)
+                ),
+                start = Offset(topX, 0f),
+                end = Offset(botX, h),
+                strokeWidth = 1.8.dp.toPx(),
+                cap = StrokeCap.Butt
+            )
+
+            // Secondary parallel accent slash (offset right by 10dp)
+            val off = 10.dp.toPx()
+            drawLine(
+                color = ElectricOrange.copy(alpha = 0.35f * glowPulse),
+                start = Offset(topX + off, h * 0.08f),
+                end = Offset(botX + off, h * 0.78f),
+                strokeWidth = 1.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            // Animated traveling bright energy pulse along the diagonal slash
+            val t0 = (slashTravel - 0.14f).coerceIn(0f, 1f)
+            val t1 = slashTravel.coerceIn(0f, 1f)
+            if (t1 > t0) {
+                val p0 = Offset(topX + (botX - topX) * t0, h * t0)
+                val p1 = Offset(topX + (botX - topX) * t1, h * t1)
+                drawLine(
+                    brush = Brush.linearGradient(
+                        listOf(Color.Transparent, ElectricOrangeCore, Color.Transparent),
+                        start = p0,
+                        end = p1
+                    ),
+                    start = p0,
+                    end = p1,
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Subtle 60 FPS floating orange studio embers on right side
+            val emberSeeds = floatArrayOf(0.52f, 0.58f, 0.64f, 0.71f, 0.78f, 0.85f, 0.91f, 0.61f, 0.74f, 0.88f)
+            for (i in emberSeeds.indices) {
+                val phase = (emberDrift + i * 0.113f) % 1f
+                val ex = w * emberSeeds[i] + (phase - 0.5f) * 28f
+                val ey = h * (1.05f - phase * 1.1f)
+                val fade = (1f - kotlin.math.abs(phase - 0.5f) * 2f).coerceIn(0f, 1f)
+                val r = (1.6f + (i % 3) * 0.9f).dp.toPx()
+                drawCircle(
+                    color = ElectricOrange.copy(alpha = 0.42f * fade * glowPulse),
+                    radius = r * 2.2f,
+                    center = Offset(ex, ey)
+                )
+                drawCircle(
+                    color = ElectricOrangeCore.copy(alpha = 0.75f * fade),
+                    radius = r * 0.75f,
+                    center = Offset(ex, ey)
+                )
+            }
+        }
+
+        // 3. Subtle Giant "3D" Editorial Watermark on Left Side (Zero image watermark!)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.48f)
+                .align(Alignment.CenterStart),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = "3D",
+                color = Color.White.copy(alpha = 0.032f),
+                fontSize = 185.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-8).sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.offset(x = (-8).dp, y = 12.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 100% Procedural Watermark-Free Dark Obsidian Studio Backdrop for 1+ Projects, Templates & Backups.
+ */
+@Composable
+private fun Concept3AmbientBackdrop(
+    glowPulse: Float,
+    slashTravel: Float,
+    emberDrift: Float
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        // Subtle warm studio rim glow in top-right corner
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    ElectricOrange.copy(alpha = 0.12f * glowPulse),
+                    ElectricOrange.copy(alpha = 0.03f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.88f, h * 0.12f),
+                radius = w * 0.42f
+            ),
+            radius = w * 0.42f,
+            center = Offset(w * 0.88f, h * 0.12f)
+        )
+
+        // Subtle diagonal architectural accent beam on far right
+        val topX = w * 0.92f
+        val botX = w * 0.76f
+        drawLine(
+            brush = Brush.linearGradient(
+                listOf(
+                    ElectricOrange.copy(alpha = 0.22f * glowPulse),
+                    ElectricOrange.copy(alpha = 0.08f),
+                    Color.Transparent
+                ),
+                start = Offset(topX, 0f),
+                end = Offset(botX, h)
+            ),
+            start = Offset(topX, 0f),
+            end = Offset(botX, h),
+            strokeWidth = 2.dp.toPx()
+        )
+        drawLine(
+            color = ElectricOrange.copy(alpha = 0.08f * glowPulse),
+            start = Offset(topX + 12.dp.toPx(), 0f),
+            end = Offset(botX + 12.dp.toPx(), h),
+            strokeWidth = 1.dp.toPx()
+        )
+
+        // Traveling pulse on accent beam
+        val t0 = (slashTravel - 0.16f).coerceIn(0f, 1f)
+        val t1 = slashTravel.coerceIn(0f, 1f)
+        if (t1 > t0) {
+            val p0 = Offset(topX + (botX - topX) * t0, h * t0)
+            val p1 = Offset(topX + (botX - topX) * t1, h * t1)
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(Color.Transparent, ElectricOrange.copy(alpha = 0.45f), Color.Transparent),
+                    start = p0,
+                    end = p1
+                ),
+                start = p0,
+                end = p1,
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Minimal floating micro-embers (keeps grid cards razor-sharp)
+        val seeds = floatArrayOf(0.15f, 0.42f, 0.73f, 0.86f, 0.94f)
+        for (i in seeds.indices) {
+            val phase = (emberDrift + i * 0.21f) % 1f
+            val ex = w * seeds[i]
+            val ey = h * (1.05f - phase * 1.1f)
+            val fade = (1f - kotlin.math.abs(phase - 0.5f) * 2f).coerceIn(0f, 1f)
+            drawCircle(
+                color = ElectricOrange.copy(alpha = 0.24f * fade * glowPulse),
+                radius = 2.dp.toPx(),
+                center = Offset(ex, ey)
+            )
+        }
+    }
+}
+
+@Composable
+private fun Concept3HeroContent(
+    onCreateFirst: () -> Unit,
+    onImportModel: () -> Unit
+) {
+    val enterAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.49f)
+                .padding(start = 8.dp)
+                .alpha(enterAnim.value)
+                .graphicsLayer {
+                    translationY = (1f - enterAnim.value) * 16f
+                },
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "CREATE.\nSHADE.\nRENDER.",
+                color = Color.White,
+                fontSize = 35.sp,
+                lineHeight = 37.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.6).sp
+            )
+
+            Text(
+                text = "Mobile 3D Studio · .GLB, .OBJ, .STL, .ZIP & .F3D",
+                color = Color(0xFFA0A7B4),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            Spacer(Modifier.height(2.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(ElectricOrange, ElectricOrangeDeep))
+                        )
+                        .border(1.dp, ElectricOrangeCore.copy(alpha = 0.45f), RoundedCornerShape(11.dp))
+                        .clickable { onCreateFirst() }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.ADD, Color.White, 16.dp)
+                    Text("New Project", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color(0xCC161A22))
+                        .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(11.dp))
+                        .clickable { onImportModel() }
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ForgeIcon(ForgeIconType.IMPORT, Color.White, 15.dp)
+                    Text("Import Model", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ProjectCard(
     project: ForgeProject,
+    isFeatured: Boolean,
+    glowPulse: Float,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onBackupF3d: () -> Unit,
@@ -495,21 +1123,37 @@ private fun ProjectCard(
         }
     }
 
+    val cardBorderModifier = if (isFeatured) {
+        Modifier.border(
+            width = 1.25.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    ElectricOrange.copy(alpha = 0.92f * glowPulse),
+                    ElectricOrange.copy(alpha = 0.35f),
+                    Color(0x33FFFFFF)
+                )
+            ),
+            shape = RoundedCornerShape(14.dp)
+        )
+    } else {
+        Modifier.border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+    }
+
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(ForgeColors.PanelDark)
-            .border(1.dp, ForgeColors.PanelBorder, RoundedCornerShape(14.dp))
+            .background(GlassCardBg)
+            .then(cardBorderModifier)
             .clickable { onOpen() }
     ) {
         // Real 3D Last-Scene Snapshot Thumbnail (or 3D Shaded Starter Preview fallback)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
+                .height(86.dp)
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF23262E), Color(0xFF1A1C22))
+                        listOf(Color(0xFF1F232C), Color(0xFF14171E))
                     )
                 )
         ) {
@@ -520,13 +1164,12 @@ private fun ProjectCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Subtle bottom vignette for crisp badge readability
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0x44000000), Color.Transparent, Color(0x55000000))
+                                listOf(Color(0x44000000), Color.Transparent, Color(0x5A000000))
                             )
                         )
                 )
@@ -539,7 +1182,7 @@ private fun ProjectCard(
             } else {
                 ForgeIcon(
                     type = ForgeIconType.WIREFRAME,
-                    tint = ForgeColors.BlenderOrange.copy(alpha = 0.85f),
+                    tint = ElectricOrange.copy(alpha = 0.85f),
                     size = 38.dp,
                     modifier = Modifier.align(Alignment.Center)
                 )
@@ -551,7 +1194,7 @@ private fun ProjectCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xCC1E3326))
+                        .background(Color(0xCC1B3124))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -566,11 +1209,11 @@ private fun ProjectCard(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xBB18191D))
+                        .background(Color(0xC012151C))
                         .clickable { menuOpen = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    ForgeIcon(ForgeIconType.MORE_VERT, ForgeColors.TextPrimary, 16.dp)
+                    ForgeIcon(ForgeIconType.MORE_VERT, Color.White, 16.dp)
                 }
                 DropdownMenu(
                     expanded = menuOpen,
@@ -582,7 +1225,7 @@ private fun ProjectCard(
                         onClick = { menuOpen = false; onOpen() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Save Backup (.F3D)", color = ForgeColors.BlenderOrange, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                        text = { Text("Save Backup (.F3D)", color = ElectricOrange, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                         onClick = { menuOpen = false; onBackupF3d() }
                     )
                     DropdownMenuItem(
@@ -611,7 +1254,7 @@ private fun ProjectCard(
         ) {
             Text(
                 project.name,
-                color = ForgeColors.TextPrimary,
+                color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -619,7 +1262,7 @@ private fun ProjectCard(
             )
             Text(
                 "${project.objectCount} obj · ${project.triCount} tris · ${formatDateShort(project.updatedAt)}",
-                color = ForgeColors.TextSecondary,
+                color = Color(0xFF939AA8),
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -690,7 +1333,7 @@ private fun CreateNewProjectModal(
                         onValueChange = { if (it.length <= 40) projectName = it },
                         singleLine = true,
                         textStyle = TextStyle(color = ForgeColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        cursorBrush = SolidColor(ForgeColors.BlenderOrange),
+                        cursorBrush = SolidColor(ElectricOrange),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -718,7 +1361,7 @@ private fun CreateNewProjectModal(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                                .background(if (active) ElectricOrange else Color(0xFF23252C))
                                 .clickable {
                                     selectedCategory = cat
                                     if (selectedStarterId == -1) {
@@ -738,7 +1381,7 @@ private fun CreateNewProjectModal(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selectedStarterId == -1) ForgeColors.BlenderOrange else Color(0xFF23252C))
+                            .background(if (selectedStarterId == -1) ElectricOrange else Color(0xFF23252C))
                             .clickable { selectedStarterId = -1 }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
@@ -755,14 +1398,14 @@ private fun CreateNewProjectModal(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(ForgeColors.OrangeSoft)
-                        .border(1.dp, ForgeColors.BlenderOrange.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .border(1.dp, ElectricOrange.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                         .clickable { onImportExternal(projectName.trim().ifEmpty { initialName }) }
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    ForgeIcon(ForgeIconType.IMPORT, ForgeColors.BlenderOrange, 13.dp)
-                    Text("Import .OBJ/.STL/.F3D", color = ForgeColors.BlenderOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    ForgeIcon(ForgeIconType.IMPORT, ElectricOrange, 13.dp)
+                    Text("Import .GLB/.OBJ/.STL/.F3D", color = ElectricOrange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -784,7 +1427,7 @@ private fun CreateNewProjectModal(
                             .background(if (picked) ForgeColors.OrangeSoft else Color(0xFF202228))
                             .border(
                                 1.dp,
-                                if (picked) ForgeColors.BlenderOrange else ForgeColors.PanelBorder,
+                                if (picked) ElectricOrange else ForgeColors.PanelBorder,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable { selectedStarterId = item.typeId }
@@ -817,7 +1460,7 @@ private fun CreateNewProjectModal(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
-                        .background(ForgeColors.BlenderOrange)
+                        .background(ElectricOrange)
                         .clickable {
                             onCreate(projectName.trim().ifEmpty { initialName }, selectedStarterId)
                         }
@@ -832,426 +1475,4 @@ private fun CreateNewProjectModal(
 
 private fun formatDateShort(epochMs: Long): String {
     return SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
-}
-
-
-@Composable
-private fun ModernSciFiHeroCard(
-    onCreateFirst: () -> Unit,
-    onImportModel: () -> Unit,
-    onQuickBlankScene: () -> Unit,
-    onQuickPrimitives: () -> Unit
-) {
-    val context = LocalContext.current
-    var sfxEnabled by remember { mutableStateOf(true) }
-    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-
-    // Entrance animation for hero title & buttons
-    val enterAnim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        enterAnim.animateTo(1f, animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing))
-    }
-
-    // Continuous real glowing light & scanline animation
-    val infinite = rememberInfiniteTransition(label = "sciFiHeroGlow")
-    val glowPulse by infinite.animateFloat(
-        initialValue = 0.62f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowPulse"
-    )
-    val scanPos by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "scanPos"
-    )
-    val eqWave by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283185f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "eqWave"
-    )
-
-    // Sync SFX ON/OFF toggle directly with MediaPlayer play/pause + audio volume
-    LaunchedEffect(sfxEnabled, mediaPlayerRef) {
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        try {
-            if (sfxEnabled) {
-                mp.setVolume(0.85f, 0.85f)
-                if (!mp.isPlaying) mp.start()
-            } else {
-                mp.setVolume(0f, 0f)
-                if (mp.isPlaying) mp.pause()
-            }
-        } catch (_: Throwable) {}
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try {
-                mediaPlayerRef?.stop()
-                mediaPlayerRef?.release()
-            } catch (_: Throwable) {}
-            mediaPlayerRef = null
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF0C0E13))
-    ) {
-        // 1. Full-Bleed CenterCrop Looping 3D Hero Video (fits every screen ratio cleanly)
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    isOpaque = false
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        private fun applyCenterCrop(viewW: Int, viewH: Int, videoW: Int, videoH: Int) {
-                            if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
-                            val viewRatio = viewW.toFloat() / viewH.toFloat()
-                            val videoRatio = videoW.toFloat() / videoH.toFloat()
-                            val scaleX: Float
-                            val scaleY: Float
-                            if (videoRatio > viewRatio) {
-                                scaleX = videoRatio / viewRatio
-                                scaleY = 1f
-                            } else {
-                                scaleX = 1f
-                                scaleY = viewRatio / videoRatio
-                            }
-                            val m = Matrix()
-                            m.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
-                            setTransform(m)
-                        }
-
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            try {
-                                val mp = MediaPlayer()
-                                val uri = Uri.parse("android.resource://${ctx.packageName}/${com.gamemaster4x.forge3d.R.raw.home_hero_loop}")
-                                mp.setDataSource(ctx, uri)
-                                mp.setSurface(Surface(st))
-                                mp.isLooping = true
-                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                                    applyCenterCrop(width, height, vw, vh)
-                                }
-                                mp.setOnPreparedListener { player ->
-                                    applyCenterCrop(width, height, player.videoWidth, player.videoHeight)
-                                    if (sfxEnabled) {
-                                        player.setVolume(0.85f, 0.85f)
-                                        player.start()
-                                    } else {
-                                        player.setVolume(0f, 0f)
-                                        player.seekTo(1200)
-                                    }
-                                }
-                                mp.prepareAsync()
-                                mediaPlayerRef = mp
-                            } catch (_: Throwable) {}
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                            mediaPlayerRef?.let { mp ->
-                                applyCenterCrop(w, h, mp.videoWidth, mp.videoHeight)
-                            }
-                        }
-
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            try {
-                                mediaPlayerRef?.stop()
-                                mediaPlayerRef?.release()
-                            } catch (_: Throwable) {}
-                            mediaPlayerRef = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // 2. Smooth Left-Side Dark Gradient Scrim for Razor-Sharp UI Legibility
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color(0xF00B0D12),
-                        0.34f to Color(0xD80C0E14),
-                        0.58f to Color(0x550C0E14),
-                        1.0f to Color(0x180C0E14)
-                    )
-                )
-        )
-
-        // 3. Real Multi-Layered Glowing Sci-Fi Frame (Zero tiny ruler lines!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val ch = 18.dp.toPx()
-            val inset = 6.dp.toPx()
-            val arm = 36.dp.toPx()
-            val orange = Color(0xFFFF8C2E)
-            val glowAlpha = if (sfxEnabled) glowPulse else 0.35f
-
-            // Clean chamfered outer frame path
-            val framePath = Path().apply {
-                moveTo(inset + ch, inset)
-                lineTo(w - inset - ch, inset)
-                lineTo(w - inset, inset + ch)
-                lineTo(w - inset, h - inset - ch)
-                lineTo(w - inset - ch, h - inset)
-                lineTo(inset + ch, h - inset)
-                lineTo(inset, h - inset - ch)
-                lineTo(inset, inset + ch)
-                close()
-            }
-            // Subtle outer titanium glow + crisp border
-            drawPath(framePath, orange.copy(alpha = 0.08f * glowAlpha), style = Stroke(width = 7.dp.toPx(), join = StrokeJoin.Miter))
-            drawPath(framePath, Color(0x55FFFFFF), style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Miter))
-
-            // 4 Real Glowing Chamfered Corner Brackets (multi-pass bloom glow!)
-            val corners = listOf(
-                Path().apply {
-                    moveTo(inset, inset + ch + arm)
-                    lineTo(inset, inset + ch)
-                    lineTo(inset + ch, inset)
-                    lineTo(inset + ch + arm, inset)
-                },
-                Path().apply {
-                    moveTo(w - inset - ch - arm, inset)
-                    lineTo(w - inset - ch, inset)
-                    lineTo(w - inset, inset + ch)
-                    lineTo(w - inset, inset + ch + arm)
-                },
-                Path().apply {
-                    moveTo(inset, h - inset - ch - arm)
-                    lineTo(inset, h - inset - ch)
-                    lineTo(inset + ch, h - inset)
-                    lineTo(inset + ch + arm, h - inset)
-                },
-                Path().apply {
-                    moveTo(w - inset - ch - arm, h - inset)
-                    lineTo(w - inset - ch, h - inset)
-                    lineTo(w - inset, h - inset - ch)
-                    lineTo(w - inset, h - inset - ch - arm)
-                }
-            )
-            corners.forEach { p ->
-                drawPath(p, orange.copy(alpha = 0.14f * glowAlpha), style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(p, orange.copy(alpha = 0.30f * glowAlpha), style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(p, orange.copy(alpha = 0.96f * glowAlpha), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-
-            // Smooth gliding glowing orange scanline along bottom rail
-            if (sfxEnabled) {
-                val railStart = inset + ch + 20.dp.toPx()
-                val railEnd = w * 0.62f
-                val segW = 72.dp.toPx()
-                val cx = railStart + (railEnd - railStart) * scanPos
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, orange.copy(alpha = 0.35f), orange, Color.Transparent),
-                        startX = cx - segW,
-                        endX = cx + segW
-                    ),
-                    start = Offset((cx - segW).coerceAtLeast(railStart), h - inset),
-                    end = Offset((cx + segW).coerceAtMost(railEnd), h - inset),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-        }
-
-        // 4. Clean Animated Left-Side Foreground UI (Zero junk text!)
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(0.56f)
-                .padding(start = 28.dp, end = 16.dp, top = 18.dp, bottom = 18.dp)
-                .alpha(enterAnim.value)
-                .offset(y = ((1f - enterAnim.value) * 14f).dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Create your first 3D world.",
-                color = Color.White,
-                fontSize = 24.sp,
-                lineHeight = 28.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Model, shade, and animate in real time — or import .GLB, .OBJ, .STL, .ZIP & .F3D.",
-                color = Color(0xFFC2C8D4),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Animated Glowing Primary CTA Button
-                val ctaScale = 0.99f + 0.015f * glowPulse
-                Row(
-                    modifier = Modifier
-                        .scale(if (sfxEnabled) ctaScale else 1f)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFFFF8C2E), Color(0xFFFF6E1A))
-                            )
-                        )
-                        .border(
-                            width = 1.2.dp,
-                            color = Color(0xFFFFC178).copy(alpha = 0.55f * glowPulse),
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                        .clickable { onCreateFirst() }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ForgeIcon(ForgeIconType.ADD, Color.White, 16.dp)
-                    Text(
-                        "Create First Project",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                // Secondary Sleek Glass Import Button
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(Color(0xCC1B1E27))
-                        .border(
-                            width = 1.dp,
-                            color = Color(0x55FFFFFF),
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                        .clickable { onImportModel() }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ForgeIcon(ForgeIconType.IMPORT, Color.White, 15.dp)
-                    Text(
-                        "Import 3D Model",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // Compact Quick-Start Chips
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeroQuickChip("Blank Scene", ForgeIconType.WIREFRAME, onQuickBlankScene)
-                HeroQuickChip("3D Primitives", ForgeIconType.OBJECT_PROPS, onQuickPrimitives)
-                HeroQuickChip("Import .GLB / .ZIP", ForgeIconType.IMPORT, onImportModel)
-            }
-        }
-
-        // 5. Bottom-Right Angled Sci-Fi Dock — Workable SFX ON / OFF Toggle (Starts/Pauses Video + Audio)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 12.dp)
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 12.dp))
-                .background(Color(0xE810131A))
-                .border(
-                    width = 1.2.dp,
-                    color = if (sfxEnabled) ForgeColors.BlenderOrange.copy(alpha = 0.85f * glowPulse) else Color(0x5598A2B3),
-                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 12.dp)
-                )
-                .clickable { sfxEnabled = !sfxEnabled }
-                .padding(horizontal = 14.dp, vertical = 9.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Live animated equalizer bars when SFX ON
-                Canvas(modifier = Modifier.size(width = 18.dp, height = 14.dp)) {
-                    val bars = 4
-                    val bw = 2.5.dp.toPx()
-                    val gap = (size.width - bars * bw) / (bars - 1)
-                    val col = if (sfxEnabled) Color(0xFFFF8C2E) else Color(0xFF6B7280)
-                    for (i in 0 until bars) {
-                        val frac = if (sfxEnabled) {
-                            (0.28f + 0.72f * (0.5f + 0.5f * kotlin.math.sin(eqWave + i * 1.35f).toFloat()))
-                        } else {
-                            0.22f
-                        }
-                        val bh = size.height * frac
-                        val x = i * (bw + gap)
-                        val y = (size.height - bh) / 2f
-                        drawLine(col, Offset(x + bw / 2f, y), Offset(x + bw / 2f, y + bh), bw, StrokeCap.Round)
-                    }
-                }
-                Text(
-                    text = if (sfxEnabled) "SFX ON" else "SFX OFF",
-                    color = if (sfxEnabled) ForgeColors.BlenderOrange else ForgeColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroQuickChip(
-    label: String,
-    icon: ForgeIconType,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color(0xB8171A22))
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(9.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        ForgeIcon(icon, Color(0xFFD0D6E2), 13.dp)
-        Text(
-            text = label,
-            color = Color(0xFFD0D6E2),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
 }
